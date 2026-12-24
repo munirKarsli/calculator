@@ -20,7 +20,12 @@ RUN npm run build
 # endpoint. No Node.js toolchain or secret is present in the final image.
 FROM nginx:1.27-alpine
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# The official nginx entrypoint renders /etc/nginx/templates/*.template with
+# envsubst using environment variables. PORT defaults to 80 for Docker Compose;
+# Cloud Run overrides it with PORT=8080 (or the port configured for the
+# service), so the same image listens on the port Cloud Run requires.
+ENV PORT=80
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 
 # Host files may be mode 600 (or otherwise not world-readable); normalize the
@@ -31,7 +36,6 @@ RUN chmod -R a+rX /usr/share/nginx/html
 EXPOSE 80
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \
-  CMD wget -q -O /dev/null http://127.0.0.1/healthz || exit 1
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/healthz" || exit 1
 
-# nginx's official entrypoint runs the master process, reads this config, and
-# serves /usr/share/nginx/html on port 80.
+# nginx's official entrypoint renders the template and serves the SPA on $PORT.
