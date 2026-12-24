@@ -39,7 +39,9 @@ type Options struct {
 //	RequestID -> request logging -> CORS -> panic recovery -> routes
 //
 // Routes under /api/v1 additionally run API key authentication before rate
-// limiting. GET /healthz is public and exempt from rate limiting.
+// limiting. GET /healthz is public and exempt from rate limiting. The
+// calculator endpoint is POST /api/v1/calculate; GET /api/v1/ping is a
+// protected connectivity probe.
 func NewRouter(opts Options) http.Handler {
 	if opts.Limiter == nil {
 		panic("httpapi: Options.Limiter is required")
@@ -72,6 +74,7 @@ func NewRouter(opts Options) http.Handler {
 			opts.Limiter.Middleware(rateLimitKey),
 		)
 		r.Get("/ping", handlePing)
+		r.Post("/calculate", handleCalculate(logger))
 	})
 
 	// The custom 405 handler cannot see chi's internal allowed-method list, so

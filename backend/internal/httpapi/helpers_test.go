@@ -80,6 +80,18 @@ func doRequest(h http.Handler, method, target string, headers map[string]string)
 	return rec
 }
 
+// doRequestWithBody serves one request with a body through h and returns the
+// recorded response.
+func doRequestWithBody(h http.Handler, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
 // decodeError asserts the status, JSON content type, and standard error
 // envelope of a response.
 func decodeError(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int, wantCode, wantMessage string) {

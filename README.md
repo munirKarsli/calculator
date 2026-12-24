@@ -1,8 +1,8 @@
 # Calculator
 
-A full-stack expression calculator built as a technical assignment: a React + TypeScript + Vite + Tailwind CSS frontend and a Go + Chi REST API with API-key authentication and request rate limiting.
+A full-stack expression calculator built as a technical assignment: a React + TypeScript + Vite + Tailwind CSS frontend and a Go + Chi REST API with a hand-written expression engine, API-key authentication, and request rate limiting.
 
-> **Milestone 1 — Foundation.** This repository currently contains the working foundation: project tooling, a layered Go API with authentication and rate limiting, a typed frontend API client, a connectivity status page, and test setup for both applications. The expression calculator itself — parser, operator precedence, parentheses, `/api/v1/calculate`, and the keypad UI — is intentionally **not implemented yet**. See [Scope and next steps](#scope-and-next-steps).
+> **Milestone 2 — Backend calculator engine.** The Go backend now evaluates complete mathematical expressions through `POST /api/v1/calculate`: nested parentheses, operator precedence and associativity, unary minus, decimals, percentages, `sqrt`, exponentiation, and explicit errors for invalid input, division by zero, domain errors, and overflow. The React frontend is still the Milestone 1 foundation/status page; the calculator UI and keypad are the next milestone.
 
 ## Stack
 
@@ -11,6 +11,7 @@ A full-stack expression calculator built as a technical assignment: a React + Ty
 | Frontend | React 19, TypeScript 7, Vite 8 |
 | Styling | Tailwind CSS 4 (`@tailwindcss/vite`) |
 | Backend | Go 1.24+ (verified with Go 1.27.5) |
+| Expression engine | Hand-written tokenizer, recursive-descent parser, AST evaluator (Go standard library only; no `eval` or parser libraries) |
 | HTTP router | Chi v5 |
 | API | REST with JSON |
 | Frontend tests | Vitest 5, React Testing Library, jest-dom, jsdom |
@@ -26,10 +27,10 @@ calculator/
 │   ├── internal/
 │   │   ├── auth/             # API-key authentication middleware
 │   │   ├── ratelimit/        # in-memory token bucket + HTTP middleware
-│   │   ├── httpapi/          # Chi router, handlers, CORS, logging, recovery
+│   │   ├── httpapi/          # Chi router, middleware, handlers (health, ping, calculate)
 │   │   ├── httpjson/         # shared JSON / error-envelope helpers
 │   │   ├── config/           # environment configuration and validation
-│   │   └── calculator/       # placeholder for the expression engine (not implemented)
+│   │   └── calculator/       # expression engine: tokenizer, parser, AST, evaluator, errors
 │   ├── .env.example
 │   ├── go.mod
 │   └── go.sum
@@ -37,9 +38,9 @@ calculator/
 │   ├── src/
 │   │   ├── components/       # presentational UI
 │   │   ├── hooks/            # useBackendStatus connectivity checks
-│   │   ├── lib/              # typed REST API client
+│   │   ├── lib/              # typed REST API client (health + ping)
 │   │   ├── test/             # Vitest setup
-│   │   ├── App.tsx           # foundation status page
+│   │   ├── App.tsx           # foundation status page (calculator UI pending)
 │   │   ├── App.test.tsx
 │   │   ├── main.tsx
 │   │   └── index.css         # Tailwind entry
@@ -60,7 +61,7 @@ calculator/
 ## Prerequisites
 
 - **Go 1.24 or newer** (verified with Go 1.27.5). Install from [go.dev/dl](https://go.dev/dl/) or, on macOS, `brew install go`.
-- **Node.js 24.15 or newer** (recommended; verified with Node 24.22.3) or **Node.js 22.22.2+**. The repo includes `.nvmrc` (`nvm use` selects the latest installed Node 24). The frontend's `engines` field mirrors this range because Vite, Vitest, and jsdom require it.
+- **Node.js 24.15 or newer** (24 LTS; recommended; verified with Node 24.22.3) or **Node.js 22.22.2+** (22 LTS). The repo includes `.nvmrc` (`nvm use` selects the latest installed Node 24). The frontend's `engines` field mirrors this LTS range (`^22.22.2 || ^24.15.0 || >=26.0.0`); odd-numbered Node releases are not targeted. Vite, Vitest, and jsdom require these versions.
 - **npm** (ships with Node.js).
 - **make** (optional — the install, dev, test, and build steps are also documented as plain commands below).
 
@@ -87,7 +88,7 @@ make dev-backend
 make dev-frontend
 ```
 
-Open <http://localhost:5173>. The page runs two live checks against the API: public health (`GET /healthz`) and an authenticated ping (`GET /api/v1/ping` via `X-API-Key`). Both should turn green.
+Open <http://localhost:5173>. The page runs two live checks against the API: public health (`GET /healthz`) and an authenticated ping (`GET /api/v1/ping` via `X-API-Key`). Both should turn green. The expression API is ready now — try it with the `curl` examples under [Calculate an expression](#calculate-an-expression); the calculator UI arrives in the next milestone.
 
 ### Without make
 
@@ -141,7 +142,7 @@ cd frontend && npm run build
 | Variable | Default | Description |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `http://localhost:8080` | Base URL of the Go API. Trailing slashes are trimmed. |
-| `VITE_API_KEY` | empty | Sent as `X-API-Key` on protected requests (`/api/v1/ping`). Must match the backend's `API_KEY` for the authenticated check to pass. |
+| `VITE_API_KEY` | empty | Sent as `X-API-Key` on protected requests (`/api/v1/ping`, and any future calculator UI call). Must match the backend's `API_KEY` for the authenticated check to pass. |
 
 Vite only exposes variables prefixed with `VITE_` to the browser. **A `VITE_` API key is embedded in the client bundle and is not a secret** — see [Security notes](#security-notes).
 
@@ -153,8 +154,123 @@ Base URL: `http://localhost:8080`. All responses that carry a body are JSON; COR
 | --- | --- | --- | --- | --- |
 | `GET` | `/healthz` | Public | No | `200 {"status":"ok"}` |
 | `GET` | `/api/v1/ping` | `X-API-Key` | Yes | `200 {"message":"pong"}` |
+| `POST` | `/api/v1/calculate` | `X-API-Key` | Yes | `200 {"expression":"...","result":16}` |
 
-`GET /api/v1/ping` is a foundation connectivity probe used to verify the middleware chain end to end. The calculator endpoint (`/api/v1/calculate`) does not exist yet. Every future `/api/v1/*` route is added inside the same protected, rate-limited group.
+`GET /api/v1/ping` is a protected connectivity probe. `POST /api/v1/calculate` evaluates a mathematical expression. Requests to `/api/v1/*` using standard HTTP methods run authentication, then rate limiting. Methods outside Chi's recognized set (for example a custom `BREW`) are rejected by Chi with `405` before the group's auth/rate-limit middleware runs and never reach a handler — see [Error format](#error-format).
+
+### Calculate an expression
+
+Request body:
+
+```json
+{
+  "expression": "(5 + 3) * (10 - 2) / 4"
+}
+```
+
+Response (`200 OK`):
+
+```json
+{
+  "expression": "(5 + 3) * (10 - 2) / 4",
+  "result": 16
+}
+```
+
+```bash
+curl -i http://localhost:8080/api/v1/calculate \
+  -H 'Content-Type: application/json' \
+  -H 'X-API-Key: dev-api-key-change-me' \
+  -d '{"expression":"(5 + 3) * (10 - 2) / 4"}'
+# HTTP/1.1 200 OK
+# Content-Type: application/json
+#
+# {"expression":"(5 + 3) * (10 - 2) / 4","result":16}
+```
+
+Request rules:
+
+- The body must be a **single JSON object** with an `expression` field whose value is a **string**. Unknown fields, trailing JSON values, and non-string values are rejected with `400 invalid_request`. Field matching follows Go's `encoding/json`: `expression` is matched case-insensitively (so `Expression` is accepted) and the last occurrence of a repeated key wins; prefer the exact lowercase field name.
+- A missing or `null` `expression` field returns `400 invalid_request`. An empty or whitespace-only expression returns `400 invalid_expression`.
+- `Content-Type: application/json` is expected. An explicitly different media type (for example `text/plain`) returns `415 unsupported_media_type`; an omitted `Content-Type` is tolerated and the body is still parsed as JSON. Parameters such as `charset=utf-8` are allowed.
+- The request body is limited to **16 KiB**; any body larger than that returns `413 payload_too_large`, even if its contents are malformed or the length is only known while streaming (chunked). The limit is checked before JSON decoding.
+- The response echoes the decoded `expression` string as submitted (including whitespace; JSON escapes are decoded before evaluation and echo) and returns `result` as a JSON number computed with `float64`. `-0` is normalized to `0`.
+- Errors inside the expression (syntax, division by zero, domain errors, overflow) return `400` with a specific `error.code` and a message that includes a 1-based character position when one applies. See [Error format](#error-format).
+- Calculation errors are always client errors (`400`), never `500`. A `500` indicates an unexpected server bug.
+
+### Expression language
+
+The grammar (highest precedence first):
+
+```text
+primary    := NUMBER | "(" expression ")" | "sqrt" "(" expression ")"
+postfix    := primary ("%")*
+power      := postfix ("^" unary)?
+unary      := "-" unary | power
+term       := unary (("*" | "/") unary)*
+expression := term (("+" | "-") term)*
+```
+
+Precedence and associativity:
+
+| Precedence | Operators | Associativity / notes |
+| --- | --- | --- |
+| 1 (highest) | `( ... )`, `sqrt( ... )` | Grouping / function call |
+| 2 | `%` | Postfix; chains left to right (`50%%` = `0.005`) |
+| 3 | `^` | **Right-associative**: `2 ^ 3 ^ 2` = `2 ^ (3 ^ 2)` = `512` |
+| 4 | unary `-` | Binds **looser** than `^`: `-2 ^ 2` = `-(2 ^ 2)` = `-4`; chaining allowed (`--5` = `5`) |
+| 5 | `*`, `/` | Left-associative: `8 / 4 / 2` = `(8 / 4) / 2` = `1` |
+| 6 (lowest) | `+`, `-` | Left-associative: `10 - 3 - 2` = `(10 - 3) - 2` = `5` |
+
+Supported operations:
+
+| Operation | Syntax | Notes |
+| --- | --- | --- |
+| Addition | `a + b` | |
+| Subtraction | `a - b` | |
+| Multiplication | `a * b` | Explicit operator required |
+| Division | `a / b` | Dividing by `0` (or `-0`) is a `division_by_zero` error |
+| Exponentiation | `a ^ b` | Right-associative; negative exponents allowed (`2 ^ -3` = `0.125`) |
+| Square root | `sqrt(a)` | Parentheses required; `sqrt(-1)` is a `domain_error` |
+| Percentage | `a%` | Postfix: divides the operand by 100 |
+
+Examples:
+
+| Expression | Result | Demonstrates |
+| --- | --- | --- |
+| `(5 + 3) * (10 - 2) / 4` | `16` | Parentheses and precedence |
+| `2 + 3 * (4 - 1) ^ 2` | `29` | Nested precedence |
+| `2 ^ 3 ^ 2` | `512` | Right-associative exponentiation |
+| `2 * 3 ^ 2` | `18` | Exponentiation before multiplication |
+| `-2 ^ 2` | `-4` | Unary minus binds after `^` |
+| `(-2) ^ 2` | `4` | Parenthesized negative base |
+| `(-2) ^ 3` | `-8` | Negative base with integer exponent |
+| `2 ^ -3` | `0.125` | Negative exponent |
+| `sqrt(16 + 9)` | `5` | Square root of an expression |
+| `sqrt(sqrt(16))` | `2` | Nested square roots |
+| `sqrt(16) ^ 2` | `16` | Square-root result as an exponent base |
+| `200 * 10%` | `20` | Percentage as a factor |
+| `50%` | `0.5` | Postfix percent divides by 100 |
+| `50%%` | `0.005` | Chained postfix percent |
+| `5 + 50%` | `5.5` | Percent is `/100`, not "percentage of the left operand" |
+| `10 - 3 - 2` | `5` | Left-associative subtraction |
+| `8 / 4 / 2` | `1` | Left-associative division |
+| `--5` | `5` | Chained unary minus |
+| `.5 + .5` | `1` | Leading decimal point |
+| `5.` | `5` | Trailing decimal point |
+| `0.1 + 0.2` | `0.30000000000000004` | `float64` (IEEE 754) arithmetic; no rounding |
+
+Semantics and limits:
+
+- **Numbers** are plain decimal literals: digits with an optional fractional part (`42`, `3.14`, `.5`, `5.`). Scientific notation (`1e3`), thousands separators, and hex are not supported and are rejected as invalid input. A literal too large for `float64` is a `numeric_overflow` error; an extremely small literal below the subnormal range underflows to `0` following IEEE 754 rounding.
+- **Whitespace** (spaces, tabs, newlines, and other Unicode whitespace) is ignored between tokens, including inside parentheses. The response echoes it unchanged.
+- **Unary minus only.** Unary plus is not supported: `+5` and `2++3` are invalid; `2+-3` and `2--3` are valid because the `-` is unary. Chained unary minus is allowed (`--5` = `5`).
+- **No implicit multiplication.** `2(3)` and `2sqrt(9)` are invalid; write `2 * (3)` and `2 * sqrt(9)`.
+- **`%` is percentage, not modulo.** `5 % 2` is invalid. As a postfix operator it divides the operand by 100, so `5 + 50%` = `5.5`, not `5.5` via a special "percent of" rule. If you want a percentage of a value, multiply: `200 * 10%` = `20`.
+- **`sqrt` is the only function** and is case-sensitive; it requires parentheses and takes a full expression. `sqrt 9`, `SQRT(9)`, and `sin(1)` are invalid.
+- **Exponentiation edge cases:** `0 ^ 0` = `1`; `0` to a negative power is `division_by_zero`; negative bases require an integer-valued `float64` exponent (`(-2) ^ 3` = `-8`). A non-integer exponent on a negative base (`(-2) ^ 0.5`, `(-8) ^ (1 / 3)`) is a `domain_error`: odd roots of negative numbers are real, but they are intentionally not supported here (the engine follows `math.Pow`, which only accepts integer exponents for negative bases).
+- **No `NaN` or infinity is ever returned.** Division by zero is `division_by_zero`; `sqrt` of a negative number and non-real powers are `domain_error`; overflow to `±Inf` (for example `10 ^ 309` or `10 ^ 308 * 10`) is `numeric_overflow`. Results are computed in `float64`, so ordinary binary floating-point rounding applies.
+- **Not supported (by design):** other functions/constants, factorials, modulo, implicit multiplication, unary plus, scientific notation, and arbitrary-precision arithmetic.
 
 ### Authentication
 
@@ -178,6 +294,8 @@ curl -i http://localhost:8080/api/v1/ping
 # {"error":{"code":"unauthorized","message":"Missing or invalid API key"}}
 ```
 
+The same rule applies to `POST /api/v1/calculate`: authentication runs before the body is parsed, so an unauthenticated request returns `401` even if the JSON or expression is invalid.
+
 The comparison is constant-time (SHA-256 digests compared with `subtle.ConstantTimeCompare`).
 
 ### Rate limiting
@@ -188,7 +306,8 @@ Token bucket per authenticated API key:
 - Every allowed response includes `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
 - When the bucket is empty the API returns `429 Too Many Requests` with a `Retry-After` header (integer seconds, minimum 1) and code `rate_limit_exceeded`.
 - State is in memory: it resets when the server restarts and is per process (no Redis, by design). `/healthz` is exempt, as are CORS preflight requests (answered before auth and rate limiting).
-- On `/api/v1/*`, authentication runs before rate limiting. Invalid or missing keys are rejected with `401` and do not consume bucket tokens.
+- All `/api/v1/*` routes using standard HTTP methods share the same bucket per API key, so `GET /api/v1/ping` and `POST /api/v1/calculate` draw from one quota.
+- On `/api/v1/*`, authentication runs before rate limiting. Invalid or missing keys are rejected with `401` and do not consume bucket tokens. Rate limiting runs before request validation, so an exhausted bucket returns `429` even for a malformed calculation request with a valid key.
 
 Exhausting the bucket:
 
@@ -207,21 +326,32 @@ Every error uses one envelope:
 ```json
 {
   "error": {
-    "code": "unauthorized",
-    "message": "Missing or invalid API key"
+    "code": "invalid_expression",
+    "message": "Unexpected token '*' at position 5"
   }
 }
 ```
 
 | Status | `error.code` | Meaning |
 | --- | --- | --- |
+| `400` | `invalid_request` | Malformed JSON, missing/`null`/non-string `expression`, unknown fields, or trailing JSON. |
+| `400` | `invalid_expression` | Lexical or syntax error: empty expression, invalid character, bad number, mismatched or missing parentheses, invalid operator sequence, incomplete expression, unknown function. |
+| `400` | `division_by_zero` | Division by zero, or zero raised to a negative power. |
+| `400` | `domain_error` | `sqrt` of a negative number, a negative base without an integer exponent, or any other non-real result. |
+| `400` | `numeric_overflow` | A numeric literal too large for `float64`, or a result that overflows to `±Inf`. |
 | `401` | `unauthorized` | Missing or invalid `X-API-Key`. |
 | `404` | `not_found` | No route matches the path. |
-| `405` | `method_not_allowed` | Path exists, method does not. The response carries an `Allow` header listing supported methods (currently `GET`). |
+| `405` | `method_not_allowed` | Path exists, method does not. For known paths the response carries an `Allow` header listing supported methods (for example `GET` for `/api/v1/ping`, `POST` for `/api/v1/calculate`). |
+| `413` | `payload_too_large` | Request body exceeds the 16 KiB limit. |
+| `415` | `unsupported_media_type` | An explicit `Content-Type` other than `application/json`. |
 | `429` | `rate_limit_exceeded` | Token bucket is empty; see `Retry-After`. |
 | `500` | `internal_error` | Unexpected server error; details are logged, never returned. |
 
-On `/api/v1/*`, authentication and rate limiting are attached to the route group and run before route resolution: an unknown path or method without a valid key returns `401`, and a request with a valid key can return `429` ahead of `404`/`405` when the bucket is empty.
+Calculation error messages include a 1-based character position when the failure is tied to a token or operator (for example `Division by zero at position 3`); a whitespace-only expression reports `Expression is empty`. Parse errors never execute any code and no `eval` mechanism is used anywhere.
+
+On `/api/v1/*`, authentication and rate limiting are attached to the route group and run before route resolution and request validation for standard HTTP methods: an unknown path or wrong standard method without a valid key returns `401`, a request with a valid key can return `429` ahead of `404`/`405`/`400` when the bucket is empty, and a malformed `/api/v1/calculate` request with an exhausted bucket returns `429` rather than `400`.
+
+One router-level exception: HTTP methods outside Chi's recognized set (the standard methods; for example a custom `BREW`) are rejected by Chi with `405` **before** the `/api/v1` group middleware runs. Such requests are neither authenticated nor rate limited and never reach a handler; for a known path they still receive the correct `Allow` header, while on a nonexistent path they get `405` with no `Allow` header. Standard wrong methods (`POST /api/v1/ping`, `GET /api/v1/calculate`, `PUT`, `HEAD`, `OPTIONS`, …) do go through auth and rate limiting first, as tested.
 
 ### CORS
 
@@ -233,7 +363,7 @@ The API allows browser requests from origins listed in `CORS_ALLOWED_ORIGINS` (e
 - `Access-Control-Max-Age`: `600`
 - `Vary: Origin`
 
-Allowed actual responses (including error responses such as `401` and `429`) also carry `Access-Control-Allow-Origin`, `Vary: Origin`, and:
+Allowed actual responses (including error responses such as `401`, `413`, `415`, `429`, and `400`) also carry `Access-Control-Allow-Origin`, `Vary: Origin`, and:
 
 - `Access-Control-Expose-Headers`: `Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-Request-Id`
 
@@ -248,31 +378,48 @@ Chi router
   └─ global middleware: RequestID → request logging → CORS → panic recovery
        ├─ GET /healthz ──────────────────────────────► health handler
        └─ /api/v1 group
-            └─ API-key auth → token-bucket rate limit → handler (ping)
+            └─ API-key auth → token-bucket rate limit
+                 ├─ GET  /ping      ─────────────────► ping handler
+                 └─ POST /calculate ─────────────────► JSON validation → expression engine
 ```
 
 Layers are deliberately separate so each concern can be tested and replaced independently:
 
-- **`internal/calculator`** — reserved for pure expression parsing/evaluation (parentheses, precedence). Contains only a package doc placeholder today; it imports nothing from HTTP or auth.
-- **`internal/httpapi`** — Chi router, HTTP handlers, request logging, panic recovery, CORS, 404/405 JSON handling.
+- **`internal/calculator`** — the pure expression engine. It imports only the Go standard library and knows nothing about HTTP, JSON envelopes, auth, or rate limiting.
+  - `token.go` — tokenizer: runes → tokens (numbers, operators, parentheses, `%`, `sqrt` identifier), with 1-based rune positions and lexical errors (invalid character, malformed number, literal overflow).
+  - `ast.go` — plain AST nodes: number, unary, binary, postfix percent, and `sqrt` function call.
+  - `parser.go` — recursive-descent parser: tokens → AST, enforcing precedence, associativity, and syntax rules. It performs no arithmetic.
+  - `eval.go` — AST evaluator: walks the tree with `float64`, checking division by zero, square-root domain, non-real powers, NaN, and overflow.
+  - `errors.go` — typed `*calculator.Error` with a stable `Code`, a message, and an optional 1-based position.
+  - `calculator.go` — `Evaluate(expression string) (float64, error)` orchestrates tokenize → parse → evaluate and normalizes negative zero.
+- **`internal/httpapi`** — Chi router and middleware; handlers for health, ping, and calculate. `calculate.go` handles JSON decoding/validation, the 16 KiB body limit, content-type checks, and mapping `*calculator.Error` to `400` codes. It is the only place calculation results become HTTP responses.
 - **`internal/auth`** — API-key middleware; validates `X-API-Key` and stores the authenticated key in the request context.
 - **`internal/ratelimit`** — generic token-bucket limiter + middleware. It knows nothing about auth: the router supplies a key function that reads the authenticated key from context.
 - **`internal/httpjson`** — shared JSON response and error-envelope helpers used by handlers and middleware so error shapes stay consistent.
 - **`internal/config`** — environment parsing/validation, testable without mutating process env.
 - **`cmd/server`** — composition root only: loads config, builds dependencies, starts the HTTP server with timeouts, and shuts down gracefully on `SIGINT`/`SIGTERM`.
 
-Panics are recovered and returned as the standard JSON `500` envelope; stack traces are logged server-side. Request logs are structured (`log/slog`) and include method, path, status, duration, and request ID. The API key is never logged.
+Panics are recovered and returned as the standard JSON `500` envelope; stack traces are logged server-side. Request logs are structured (`log/slog`) and include method, path, status, duration, and request ID. The API key is never logged, and expression bodies are not logged.
+
+### Calculation pipeline
+
+1. **Tokenize** — scan the expression as runes, skip whitespace, and emit tokens with positions. Malformed characters and numbers fail here with `invalid_expression` or `numeric_overflow`.
+2. **Parse** — recursive descent builds an AST. Precedence climbs from `+`/`-` through `*`/`/` and unary minus to `^` (right-associative) and postfix `%`; `sqrt(...)` and parentheses recurse into the full expression grammar. Incomplete input, mismatched parentheses, and invalid operator sequences fail here with `invalid_expression`.
+3. **Evaluate** — walk the AST with `float64`. Division by zero → `division_by_zero`; negative sqrt / non-real power → `domain_error`; `±Inf` → `numeric_overflow`; `NaN` is never returned. `0 ^ 0` is `1`; negative bases require integer exponents.
+4. **Respond** — the handler echoes the original expression and returns `{"expression": ..., "result": ...}` as JSON, or maps a typed engine error to the standard error envelope with `400`. No HTTP or JSON types exist inside the engine.
+
+There is no use of `eval`, a third-party expression parser, JavaScript, or string-based arithmetic shortcuts anywhere in the codebase.
 
 ### Frontend structure
 
-- **`src/lib/api.ts`** — typed REST client (`getHealth`, `getPing`), `ApiError` with status/code/message, and safe handling of non-JSON/network/missing-key failures. The health check sends no API key; ping sends `X-API-Key`.
+- **`src/lib/api.ts`** — typed REST client (`getHealth`, `getPing`), `ApiError` with status/code/message, and safe handling of non-JSON/network/missing-key failures. The health check sends no API key; ping sends `X-API-Key`. (A `calculate` client call and calculator UI are the next milestone.)
 - **`src/hooks/useBackendStatus.ts`** — runs both connectivity checks on mount, exposes checking/ok/error states with friendly messages (401, 429, unreachable, missing key), and a `refresh()` for the Recheck button. Stale responses after unmount or a newer check are ignored.
 - **`src/components/`** — presentational pieces for the foundation page.
-- **`src/App.tsx`** — the status landing page. This is a foundation view, not the calculator UI.
+- **`src/App.tsx`** — the Milestone 1 status landing page; the calculator UI is not wired up yet.
 
 React StrictMode intentionally double-invokes mount effects in development, so the browser may issue two pairs of connectivity checks on first load (the first pair is aborted by the hook). Production builds issue one pair.
 
-When the calculator is added, the natural next steps are a pure `calculator` package with table-driven Go tests, a `POST /api/v1/calculate` handler registered in the existing protected group, and a calculator form consuming it through `src/lib/api.ts`.
+The next frontend milestone adds a typed `calculate` call to `src/lib/api.ts`, a calculator form/keypad with keyboard support, loading/error states mapped from the error codes above, and an updated status page/roadmap. The backend needs no changes for that.
 
 ## Testing
 
@@ -280,18 +427,25 @@ When the calculator is added, the natural next steps are a pure `calculator` pac
 make test             # go test ./... + npm test
 
 # Or individually
-cd backend && go test ./...          # add -race to check concurrency
-cd frontend && npm test              # vitest run
-cd frontend && npm run typecheck     # tsc -b
+cd backend && go test ./...                      # add -race to check concurrency
+cd backend && go test ./internal/calculator/...  # engine only
+cd frontend && npm test                          # vitest run
+cd frontend && npm run typecheck                 # tsc -b
 ```
 
 What is covered:
 
-- **Backend (Go stdlib `testing` + `httptest`)**
+- **Backend — expression engine (Go stdlib `testing`, no external deps)**
+  - Tokenizer: numbers and decimals, operators, parentheses, `%`, `sqrt`, whitespace, token positions; invalid characters/numbers and numeric-literal overflow.
+  - Parser: AST shapes proving precedence and associativity (`1 + 2 * 3`, `2 ^ 3 ^ 2`, `-2 ^ 2`, `10 - 3 - 2`, `8 / 4 / 2`, `50%`, `sqrt(9)`); syntax errors and positions; no evaluation in parser tests.
+  - Evaluator / `Evaluate`: all supported operations, nested parentheses, precedence, associativity, unary minus, decimals, whitespace, `sqrt`, percentages, combined expressions, negative zero; error cases for division by zero, negative sqrt, non-real powers, `0 ^ -1`, huge literals, overflow, empty/incomplete/invalid input, and unsupported syntax.
+  - `FuzzEvaluate`: seed corpus runs under normal `go test`; arbitrary input must never panic, every error must be `*calculator.Error`, and every success must be finite. (Optional extended run: `go test -fuzz=FuzzEvaluate ./internal/calculator`.)
+- **Backend — HTTP layer**
   - Config: defaults, required API key, invalid ports/rate limits, CORS origin parsing.
   - Auth: missing/wrong/valid keys and context propagation.
   - Rate limiter: burst, refill with an injected clock, per-key isolation, concurrency safety, middleware headers, `429` + `Retry-After`.
-  - Router integration: health, ping, `401`, `429`, CORS preflight/allowed/disallowed origins, `404`, `405` with `Allow`, and `Access-Control-Expose-Headers` on allowed responses.
+  - Router/handlers: health, ping, `401`, `429`, CORS preflight/allowed/disallowed origins, `404`, `405` with `Allow`, and `Access-Control-Expose-Headers` on allowed responses.
+  - Calculate endpoint: example response and echo (including decoded JSON escapes), expression table (nested/precedence/associativity/sqrt/percent/decimals/whitespace), auth, shared rate-limit bucket, CORS on success and error responses (including `400`, `413`, and `415`), malformed/missing/null/empty requests, unknown fields, trailing data, JSON field matching (case-insensitive/repeated keys), content types (`415`), 16 KiB body limit (`413`) including malformed oversized and unknown-length bodies plus the exact 16,384-byte boundary, deep nesting (2,000 parentheses/unary minuses, 200 sqrt), expression error mapping (syntax/domain/div-zero/overflow), `405` with `Allow: POST`, extension-method (`BREW`) behavior, and no negative-zero output.
   - Middleware: panic recovery as JSON `500` (including CORS headers when the origin is allowed), request IDs, and structured request logging that never records API keys.
 - **Frontend (Vitest + React Testing Library)**
   - API client: URLs, `X-API-Key` only on protected calls, error-envelope mapping, non-JSON/network/missing-key handling.
@@ -300,28 +454,29 @@ What is covered:
 
 ## Scope and next steps
 
-Implemented in this milestone:
+Implemented:
 
-- Repository structure, tooling, and documentation.
-- Go + Chi API foundation with layered auth, rate limiting, CORS, logging, recovery, graceful shutdown, and health/ping endpoints.
-- React + TypeScript + Vite + Tailwind foundation with a typed API client, live connectivity checks, and a responsive status page.
-- Automated tests and build pipelines for both applications.
+- Foundation: repository tooling, layered Go API (auth, rate limiting, CORS, logging, recovery, graceful shutdown), React + TypeScript + Vite + Tailwind status page, and test setup for both apps.
+- Backend expression engine: hand-written tokenizer, recursive-descent parser, AST evaluator, and typed errors with `float64` semantics.
+- `POST /api/v1/calculate` with JSON validation, body limit, content-type handling, consistent error envelopes/status codes, and comprehensive handler test coverage (including malformed/oversized bodies, extension methods, deep nesting, and CORS on errors).
+- README, Makefile, env examples, and API documentation.
 
 **Not implemented yet (intentionally):**
 
-- Expression parsing and evaluation — operator precedence, parentheses, unary operators, decimals, validation errors.
-- `POST /api/v1/calculate` (or any calculation endpoint) and calculation request/response schemas.
-- Calculator UI, input handling, history, keyboard support.
+- Frontend calculator UI and keypad, expression input/history, keyboard support, result formatting/precision controls, and a `calculate` method in the frontend API client. The running page still shows the Milestone 1 foundation/status view.
+- Other functions/constants, factorials, modulo, implicit multiplication, unary plus, scientific notation, and arbitrary-precision arithmetic (see [Expression language](#expression-language)).
 - Persistence, user accounts, and multi-instance rate-limit storage (explicitly out of scope: no database, no external auth, no Redis).
 
-Suggested next milestone: build the pure expression engine in `internal/calculator` with thorough table-driven tests first, then expose it through a thin handler in the existing protected API group, then wire the UI to it.
+Suggested next milestone: wire the frontend to `POST /api/v1/calculate` (typed client call, calculator form/keypad, keyboard support, loading/error states for each error code), then refresh the landing page/roadmap to reflect the live calculator.
 
 ## Security notes
 
 - **The frontend API key is not secret.** `VITE_API_KEY` is compiled into the browser bundle, so anyone can read it. This is acceptable for a local technical assignment/demo but not for production; a real deployment would keep the key server-side behind a backend-for-frontend or reverse proxy, or use per-user sessions instead of a shared key.
 - The example key in `.env.example` (`dev-api-key-change-me`) is a local development placeholder. Use a long random value anywhere the server is reachable by others, and never commit `.env` files.
+- **Expression evaluation is not code execution.** Expressions are parsed by a small recursive-descent parser and evaluated over a float64 AST; there is no `eval`, shell, template expansion, or reflection. Request bodies for `/api/v1/calculate` are capped at 16 KiB and must be a single JSON object with a string `expression`; unknown fields and trailing data are rejected (field-name matching follows Go's `encoding/json`, as noted in the API reference).
+- **Resource bounds:** the body limit bounds expression size; there is no separate token/AST size limit, and recursion depth follows expression nesting within that byte cap. Rate limiting bounds authenticated request volume. If the API is exposed to untrusted clients, add an edge/IP-based limit as well.
 - Rate limiting is per API key and in process memory. It protects the API from overuse by authenticated clients but does not persist across restarts or coordinate across instances. Because authentication runs before rate limiting, invalid-key attempts return `401` without consuming quota; an internet-facing deployment should add IP-based edge rate limiting or a gateway in front to slow credential guessing.
-- Request bodies are not accepted yet, so no request-size limits are configured; add a body limit when the calculate endpoint starts accepting JSON.
+- Error responses include only stable codes, user-facing messages, and character positions for expression errors; internal details and stack traces are logged, never returned.
 - CORS is an explicit allowlist of exact origins; avoid `*` outside local experimentation.
 - The API binds all interfaces on `PORT`; there is no separate bind-host setting yet. On an untrusted network, firewall the port or front the API with a reverse proxy, and terminate TLS there — the server itself speaks plain HTTP (appropriate for local development).
 
@@ -337,3 +492,5 @@ Suggested next milestone: build the pure expression engine in `internal/calculat
 | Browser reports a CORS error | The page origin (`http://localhost:5173`) must be listed in `CORS_ALLOWED_ORIGINS`; restart the backend after changing it. |
 | Port 8080 is in use | Set `PORT` in `backend/.env` and `VITE_API_BASE_URL` in `frontend/.env` to the new port, then restart both. |
 | Rate limit hit while testing | Wait for the bucket to refill (`RATE_LIMIT_RPS`) or raise `RATE_LIMIT_RPS`/`RATE_LIMIT_BURST` and restart the backend. |
+| `POST /api/v1/calculate` returns `400` | Read `error.code` and `error.message`: `invalid_expression` is syntax, `division_by_zero` / `domain_error` / `numeric_overflow` are evaluation limits, `invalid_request` is JSON/field shape. See [Error format](#error-format). |
+| `POST /api/v1/calculate` returns `415` or `413` | Send `Content-Type: application/json` (or omit it) and keep the JSON body under 16 KiB. |

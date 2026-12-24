@@ -1,9 +1,83 @@
-// Package calculator is the future home of the expression parsing and
-// evaluation logic for the calculator service.
+// Package calculator implements a pure, dependency-free arithmetic expression
+// engine: tokenization, recursive-descent parsing into an AST, and float64
+// evaluation.
 //
-// It deliberately contains no implementation yet. This milestone establishes
-// the HTTP, authentication, and rate limiting foundation only: there is no
-// parser, no evaluator, and no /calculate endpoint. The transport layers are
-// ready for the calculator domain to be added as a separate, testable package
-// in a later milestone.
+// # Grammar
+//
+// Expressions follow this grammar, written from lowest to highest precedence:
+//
+//	expression := term (('+' | '-') term)*
+//	term       := unary (('*' | '/') unary)*
+//	unary      := '-' unary | power
+//	power      := postfix ('^' unary)?
+//	postfix    := primary ('%')*
+//	primary    := NUMBER | '(' expression ')' | 'sqrt' '(' expression ')'
+//
+// Consequences:
+//   - '*' and '/' are left-associative and bind tighter than '+' and '-'.
+//   - '^' is right-associative: 2^3^2 is 2^(3^2) = 512.
+//   - Unary minus binds looser than '^': -2^2 is -(2^2) = -4, and chaining is
+//     allowed: --5 is 5.
+//   - The exponent of '^' may be unary-negated: 2^-3 = 0.125, -2^-2 = -0.25.
+//   - '%' is a postfix operator that divides its operand by 100. It binds
+//     tighter than '^': 50% = 0.5, 50%% = 0.005, 50%^2 = 0.25, and
+//     2^3% = 2^(0.03).
+//   - 'sqrt' is the only function, is case-sensitive, and requires
+//     parentheses: sqrt(9) = 3. Its argument is a full expression.
+//
+// There is no implicit multiplication, no unary plus, no scientific notation,
+// no modulo operator, and no functions or constants other than sqrt.
+//
+// # Numbers and whitespace
+//
+// Numbers are plain decimal literals with an optional fraction: 42, 3.14, .5,
+// and 5. are valid, while a second decimal point is an error. Scientific
+// notation, hex literals, and thousands separators are not supported. Unicode
+// whitespace is ignored anywhere in the input.
+//
+// # Semantics
+//
+// Arithmetic uses float64 and the standard math package: math.Pow for '^' and
+// math.Sqrt for sqrt. 0^0 is 1. A negative base requires an integer-valued
+// exponent ((-2)^3 = -8); a non-integer exponent such as (-2)^0.5 or (-8)^(1/3)
+// is a domain error. Odd roots of negative numbers are real but are not
+// supported here (math.Pow only accepts integer exponents for negative bases).
+// Zero raised to a negative power is a division-by-zero error. Any divisor
+// equal to zero, including -0, is a division-by-zero error.
+//
+// Evaluate never returns NaN, ±Inf, or negative zero. Non-finite outcomes are
+// reported as numeric_overflow or domain_error, and -0 is normalized to +0.
+//
+// # Errors
+//
+// Malformed input and arithmetic failures are reported as *Error values with a
+// stable Code, a human-readable Message, and a 1-based rune Position (0 when
+// the problem is not tied to a position, such as an empty expression). See the
+// Code* constants. Callers can inspect errors with errors.As:
+//
+//	value, err := calculator.Evaluate("1 / 0")
+//	var calcErr *calculator.Error
+//	if errors.As(err, &calcErr) {
+//		// calcErr.Code == calculator.CodeDivisionByZero
+//		// calcErr.Position == 3
+//	}
+//
+// Every client-input failure is a *Error; Evaluate does not return plain
+// errors and never panics on malformed input.
+//
+// # Implementation
+//
+// The package keeps the pipeline stages separate:
+//
+//   - token.go: runes to tokens, with positions and lexical errors.
+//   - ast.go: plain AST node types (number, unary, binary, percent, sqrt).
+//   - parser.go: tokens to AST, enforcing precedence, associativity, and
+//     syntax; it performs no arithmetic.
+//   - eval.go: AST walk with float64 and domain/overflow checks.
+//   - errors.go: the Error type and the stable Code* constants.
+//   - calculator.go: Evaluate, orchestrating tokenize -> parse -> evaluate and
+//     normalizing negative zero.
+//
+// The package imports only the standard library and has no HTTP, JSON, auth,
+// or configuration concerns. Evaluate is pure and safe for concurrent use.
 package calculator
