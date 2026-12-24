@@ -1619,11 +1619,12 @@ func TestWriteCalculatorErrorUnexpectedError(t *testing.T) {
 //
 //	auth -> rate limit -> Content-Type -> body/JSON -> Compile -> cache -> Evaluate
 //
-// Rejections after the limiter (415, malformed JSON) still consume the client's
-// token; auth failures and missing content types rejected earlier do not; and an
-// exhausted bucket is rejected with 429 before the body is parsed or a content
-// type is examined. Compilation-before-cache and cache-before-evaluation are
-// pinned by TestCalculateValidationPrecedesCache and
+// Auth failures consume no quota; content-type and body rejections occur after
+// the limiter and consume one token (an omitted Content-Type is accepted, while
+// an explicitly wrong one returns 415). An exhausted bucket is rejected with
+// 429 before the body is parsed or a content type is examined.
+// Compilation-before-cache and cache-before-evaluation are pinned by
+// TestCalculateValidationPrecedesCache and
 // TestCalculateAuthAndRateLimitPrecedeCache.
 func TestRequestOrderingUnderRateLimit(t *testing.T) {
 	const malformedBody = `{"expression":`
