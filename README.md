@@ -4,7 +4,9 @@ A full-stack expression calculator built as a technical assignment: a React + Ty
 
 The browser sends expressions to the Go API, which validates, evaluates, and caches them. The frontend validates syntax locally for fast feedback (never evaluates math), prompts for an API key, verifies it with the API, and renders only results returned by the backend.
 
-> **Quick links:** [Run locally](#5-installation) · [Run with Docker Compose](#run-with-docker-compose) · [API key authentication](#9-api-key-authentication) · [API reference](#11-api-endpoint-documentation) · [Curl examples](#12-example-curl-requests-and-responses) · [Tests](#13-how-to-run-backend-and-frontend-tests) · [Known limitations](#16-known-limitations)
+> **Live deployment:** [Frontend](https://calculator-frontend-175230600837.europe-west1.run.app) · [Backend API](https://calculator-backend-175230600837.europe-west1.run.app) — Google Cloud Run, project `blissful-epoch-495813-j7`, region `europe-west1` ([details](#deployed-on-google-cloud-run)).
+>
+> **Quick links:** [Run locally](#5-installation) · [Run with Docker Compose](#run-with-docker-compose) · [Live Cloud Run deployment](#deployed-on-google-cloud-run) · [API key authentication](#9-api-key-authentication) · [API reference](#11-api-endpoint-documentation) · [Curl examples](#12-example-curl-requests-and-responses) · [Tests](#13-how-to-run-backend-and-frontend-tests) · [Known limitations](#16-known-limitations)
 
 ## Table of contents
 
@@ -16,6 +18,7 @@ The browser sends expressions to the Go API, which validates, evaluates, and cac
 6. [How to run the backend](#6-how-to-run-the-backend)
 7. [How to run the frontend](#7-how-to-run-the-frontend)
 - [Run with Docker Compose](#run-with-docker-compose)
+- [Deployed on Google Cloud Run](#deployed-on-google-cloud-run)
 8. [Required environment variables](#8-required-environment-variables)
 9. [API key authentication](#9-api-key-authentication)
 10. [Rate limiting](#10-rate-limiting)
@@ -35,22 +38,23 @@ The browser sends expressions to the Go API, which validates, evaluates, and cac
 **Calculator** is a small production-style web application for evaluating mathematical expressions:
 
 - **Expression engine (Go, standard library only).** Hand-written tokenizer, recursive-descent parser, AST evaluator, and typed errors with `float64` semantics. Supports nested parentheses, operator precedence and associativity, unary minus, decimals, postfix percentage, exponentiation, and `sqrt`. Explicitly rejects invalid syntax, division by zero, domain errors, and overflow/non-finite results.
-- **HTTP API (Go + Chi).** `POST /api/v1/calculate` evaluates expressions; `GET /api/v1/ping` verifies an API key; `GET /healthz` is a public liveness probe. All `/api/v1/*` routes require `X-API-Key` and are rate limited per direct client IP. Success responses carry `expression`, `result`, and `cached`; all errors share one JSON envelope.
+- **HTTP API (Go + Chi).** `POST /api/v1/calculate` evaluates expressions; `GET /api/v1/ping` verifies an API key; `GET /health` is the canonical public liveness probe (`/healthz` remains a local legacy alias; Cloud Run's edge intercepts exact `/healthz`). All `/api/v1/*` routes require `X-API-Key` and are rate limited per direct client IP. Success responses carry `expression`, `result`, and `cached`; all errors share one JSON envelope.
 - **In-memory result cache.** Successful results are cached for 5 minutes keyed by the exact expression, with `sync.RWMutex` concurrency safety and lazy/opportunistic expired-entry cleanup (no Redis, database, or external cache library).
 - **React frontend.** Responsive, accessible calculator UI with free typing and a full keypad (digits, operators, parentheses, `sqrt(`, `%`, `^`), five examples, loading/error/result states, and a syntax-only validator that mirrors the Go parser's grammar, messages, and rune positions.
 - **API key dialog and session.** On first use the app prompts for the API key, verifies it with `GET /api/v1/ping`, stores it in `sessionStorage` only after a successful `200 {"message":"pong"}`, and sends it as `X-API-Key` on both protected requests. A header indicator shows configured/required; **Update API key**, **Restore current key**, and calculation-`401` recovery are supported.
-- **Docker Compose stack.** Multi-stage Dockerfiles build a static Go binary (non-root Alpine runtime) and a static frontend bundle served by nginx. `docker compose up --build` runs both services with health checks and runtime-injected configuration.
+- **Docker Compose stack.** Multi-stage, multi-platform Dockerfiles build a static Go binary (non-root Alpine runtime) and a static frontend bundle served by nginx (PORT-aware). `docker compose up --build` runs both services with health checks and runtime-injected configuration.
+- **Google Cloud Run deployment (live).** Separate frontend and backend services run in `europe-west1` in project `blissful-epoch-495813-j7`: [frontend](https://calculator-frontend-175230600837.europe-west1.run.app) and [backend API](https://calculator-backend-175230600837.europe-west1.run.app). `CALCULATOR_API_KEY` lives in Secret Manager and is injected into the backend at runtime; the frontend is built with the backend URL and never contains the key. Both services scale to zero (`min-instances=0`, `max-instances=3`), with exact-origin CORS. See [Deployed on Google Cloud Run](#deployed-on-google-cloud-run).
 
 ### Project status
 
 All milestones are implemented and reviewed:
 
-- Foundation, expression engine, API-key auth, rate limiting, frontend calculator, API key dialog/session flow, client-side syntax validation, in-memory result cache, and whole-project test/reliability hardening.
-- Latest independent review: **signed off clean**. **22 Go test files (193 test functions + 2 fuzz targets)**, **98.7%** Go statement coverage (including **100%** of `httpapi`), and **523 frontend tests** across 110 shuffled runs; `-race`, `-shuffle`, fuzz, fresh-clone, real-browser, and Docker Compose verification all passed.
-- No backend production bugs were found in the final review; the one runtime fix was rejecting unrepresentable/huge `Retry-After` hints on the frontend.
-- This README's Docker section documents exactly what was built and verified; see [Run with Docker Compose](#run-with-docker-compose) for the verification record.
+- Foundation, expression engine, API-key auth, rate limiting, frontend calculator, API key dialog/session flow, client-side syntax validation, in-memory result cache, whole-project test/reliability hardening, Docker/Compose packaging, and a live Google Cloud Run deployment.
+- Latest independent review before deployment: **signed off clean**. **22 Go test files (194 test functions + 2 fuzz targets)**, **98.7%** Go statement coverage (including **100%** of `httpapi`), and **523 frontend tests** across 110 shuffled runs; `-race`, `-shuffle`, fuzz, fresh-clone, real-browser, and Docker Compose verification all passed.
+- No backend production bugs were found in the final review; the one runtime fix was rejecting unrepresentable/huge `Retry-After` hints on the frontend. Deployment-specific fixes were: multi-platform (`linux/amd64`) image builds for Cloud Run, PORT-aware nginx, and the canonical `/health` endpoint because Cloud Run's edge intercepts exact `/healthz`.
+- This README's Docker and Cloud Run sections document exactly what was built and verified; see [Run with Docker Compose](#run-with-docker-compose) and [Deployed on Google Cloud Run](#deployed-on-google-cloud-run) for the verification records.
 
-> **Security model in one sentence:** the frontend API key is **exposed to browser users** by design (it is a shared demo credential in `sessionStorage`); a production deployment should use a **server-side proxy / backend-for-frontend or another secure credential-management approach** instead of shipping a shared key to the browser. See [API key authentication](#9-api-key-authentication), [Known limitations](#16-known-limitations), and [Security notes](#security-notes).
+> **Security model in one sentence:** the frontend API key is **exposed to browser users** by design (it is a shared demo credential in `sessionStorage`, and the live Cloud Run backend is publicly reachable behind it); a production deployment should use a **server-side proxy / backend-for-frontend or another secure credential-management approach** instead of shipping a shared key to the browser. See [API key authentication](#9-api-key-authentication), [Known limitations](#16-known-limitations), and [Security notes](#security-notes).
 
 ---
 
@@ -68,8 +72,9 @@ All milestones are implemented and reviewed:
 | Storage | None | No database, no Redis, no external cache; state is process memory (lost on restart, not shared across instances). |
 | Frontend tests | Vitest 5, React Testing Library, jest-dom, jsdom | `fetch` mocked; no real network; deterministic random-free tests; shuffled-run verified. |
 | Backend tests | Go standard `testing` package (`httptest`, `testing.F` fuzz) | No external test libraries; fake clocks and ephemeral loopback listeners. |
-| Containers | Docker, Docker Compose v2, nginx 1.27 Alpine | Multi-stage builds; `golang:1.24-alpine`, `node:24-alpine`, `nginx:1.27-alpine`, `alpine:3.21`; backend runs as non-root uid 10001. |
-| Tooling | Make, npm, OpenSSL | `make install`, `make dev-backend`, `make dev-frontend`, `make test`, `make test-backend-race`, `make test-backend-shuffle`, `make typecheck`, `make build`; `openssl rand -hex 24` for key generation. |
+| Containers | Docker, Docker Compose v2, nginx 1.27 Alpine | Multi-stage, multi-platform builds (`$BUILDPLATFORM` build stages, target-platform runtimes); `golang:1.24-alpine`, `node:24-alpine`, `nginx:1.27-alpine`, `alpine:3.21`; backend runs as non-root uid 10001; nginx listens on `$PORT`. |
+| Deployment (live) | Google Cloud Run (`europe-west1`), Artifact Registry, Secret Manager, IAM | Two Cloud Run services (`calculator-frontend`, `calculator-backend`), Docker images in Artifact Registry repo `calculator`, API key in Secret Manager (`calculator-api-key`, user-managed replication `europe-west1`), dedicated runtime service accounts, scale-to-zero with max 3 instances, exact-origin CORS. |
+| Tooling | Make, npm, OpenSSL, gcloud, Docker | `make install`, `make dev-backend`, `make dev-frontend`, `make test`, `make test-backend-race`, `make test-backend-shuffle`, `make typecheck`, `make build`; `openssl rand -hex 24` for key generation; `gcloud`/Docker for deployment and Docker Compose. |
 
 **Dependencies are intentionally minimal:** runtime dependencies are only `react` and `react-dom`; Go depends only on `chi`. Dev tooling is limited to Vite/Vitest, React Testing Library (and its required `@testing-library/dom` peer), jest-dom, jsdom, Tailwind, TypeScript, and React types. `@types/node` was removed after confirming the frontend config/source needs no Node globals (Vite/Vitest list it only as an optional peer). No coverage provider, ESLint stack, or test-only production seams were added.
 
@@ -91,7 +96,7 @@ calculator/
 │   │   ├── httpjson/               # shared JSON writer + error envelope
 │   │   ├── ratelimit/              # token-bucket limiter, ClientIP extraction, HTTP middleware
 │   │   └── resultcache/            # concurrency-safe 5-minute TTL cache for successful results
-│   ├── Dockerfile                  # multi-stage static Go build → non-root Alpine runtime
+│   ├── Dockerfile                  # multi-stage, multi-platform static Go build → non-root Alpine runtime
 │   ├── .dockerignore               # excludes .env, bin/, test artifacts, .git
 │   ├── .env.example                # backend env template (CALCULATOR_API_KEY left empty)
 │   ├── go.mod
@@ -107,8 +112,8 @@ calculator/
 │   │   ├── App.tsx                 # page shell, key status/update, modal, footer disclosures
 │   │   ├── main.tsx                # React root + StrictMode
 │   │   └── index.css               # Tailwind entry
-│   ├── Dockerfile                  # multi-stage Vite build → nginx static runtime
-│   ├── nginx.conf                  # SPA fallback, /healthz, security headers, asset caching
+│   ├── Dockerfile                  # multi-stage, multi-platform Vite build → PORT-aware nginx runtime
+│   ├── nginx.conf                  # PORT-aware template: SPA fallback, /health, security headers, asset caching
 │   ├── .dockerignore               # excludes .env, node_modules/, dist/, VCS
 │   ├── .env.example                # VITE_API_BASE_URL only (no API key)
 │   ├── package.json / package-lock.json
@@ -133,7 +138,7 @@ Browser
 backend container (Go API, port 8080 → published 8080)
   Chi router
     └─ global middleware: RequestID → request logging → CORS → panic recovery
-         ├─ GET /healthz ──────────────────────────────► health handler (public, no rate limit)
+         ├─ GET /health ──────────────────────────────► health handler (public, no rate limit; /healthz legacy alias)
          └─ /api/v1 group
               └─ API-key auth → per-client-IP token bucket (in-memory, idle cleanup)
                    ├─ GET  /ping      ─────────────────► ping handler (verifies user-entered keys)
@@ -143,7 +148,26 @@ backend container (Go API, port 8080 → published 8080)
                                                          → respond cached:false
 ```
 
-The nginx frontend container only serves static files (plus `/healthz`); it does **not** proxy API calls or hold credentials. The browser calls the Go API directly at the URL baked into the bundle via `VITE_API_BASE_URL`, so that URL must be browser-reachable and its origin listed in `CORS_ALLOWED_ORIGINS`.
+The nginx frontend container only serves static files (plus `/health`); it does **not** proxy API calls or hold credentials. The browser calls the Go API directly at the URL baked into the bundle via `VITE_API_BASE_URL`, so that URL must be browser-reachable and its origin listed in `CORS_ALLOWED_ORIGINS`.
+
+**Live Cloud Run topology** (project `blissful-epoch-495813-j7`, region `europe-west1`):
+
+```text
+Browser (HTTPS)
+  ├─ Cloud Run frontend: calculator-frontend (nginx static SPA, PORT=8080, min 0 / max 3)
+  │      service account: calculator-frontend-sa (repo reader only; no secrets, no env)
+  │      built with VITE_API_BASE_URL = https://calculator-backend-175230600837.europe-west1.run.app
+  └─ Cloud Run backend: calculator-backend (Go API, PORT=8080, min 0 / max 3)
+         service account: calculator-backend-sa
+           ├─ Artifact Registry reader on repo "calculator"
+           └─ Secret Manager secretAccessor on secret "calculator-api-key"
+         env: CALCULATOR_API_KEY (secretKeyRef), CORS_ALLOWED_ORIGINS (exact frontend URLs),
+              RATE_LIMIT_REQUESTS=60, RATE_LIMIT_INTERVAL=1m
+         public HTTPS ingress; app-level X-API-Key auth on /api/v1/*; /health public
+
+Artifact Registry: europe-west1-docker.pkg.dev/blissful-epoch-495813-j7/calculator
+  backend:v2 (amd64)   frontend:v1 (amd64)
+```
 
 ### Backend layers
 
@@ -201,7 +225,8 @@ Panics are recovered into the standard JSON `500` envelope; stack traces are log
 | **npm** | Ships with Node.js. |
 | **OpenSSL** | Used to generate a random API key (`openssl rand -hex 24`); any strong random source works. |
 | **make** | Optional convenience wrapper; plain commands are documented throughout. |
-| **Docker + Docker Compose v2** | Optional for the container workflow. Verified with Docker CLI **27.2.0** / Docker Desktop engine **20.10.17** and Docker Compose **v2.10.2**. Requires network access to pull base images (`golang:1.24-alpine`, `node:24-alpine`, `nginx:1.27-alpine`, `alpine:3.21`) and dependencies during the first build. |
+| **Docker + Docker Compose v2** | Optional for the container workflow and for building Cloud Run images. Verified with Docker CLI **27.2.0** / Docker Desktop engine **20.10.17** and Docker Compose **v2.10.2**. Requires network access to pull base images (`golang:1.24-alpine`, `node:24-alpine`, `nginx:1.27-alpine`, `alpine:3.21`) and dependencies during the first build. Build Cloud Run images with `--platform linux/amd64` (the Dockerfiles are multi-platform; `--platform` selects the target architecture). |
+| **Google Cloud SDK (`gcloud`)** | Optional; required only to reproduce/redeploy the Cloud Run deployment. Needs a GCP project with billing enabled plus permissions to enable APIs, create Artifact Registry repositories, service accounts, Secret Manager secrets, IAM bindings, and Cloud Run services (roles used here: project Owner). Verified with Google Cloud SDK **572.0.0**. |
 | **Ports** | Local dev: backend `8080`, Vite `5173`. Docker defaults: backend `8080`, frontend `3000`. Free them or override (see [Run with Docker Compose](#run-with-docker-compose)). |
 | **Browser** | A current browser with `fetch`, `AbortController`, `sessionStorage`, and `inert` support (modern Chrome/Edge/Firefox/Safari). |
 | **OS** | macOS, Linux, or Windows with WSL; verification was performed on macOS. No database or Redis is required. |
@@ -275,7 +300,7 @@ make dev-backend
 `make dev-backend` sources `backend/.env` and runs `go run ./cmd/server`. It listens on `PORT` (default `8080`). You should see a structured `server listening` log line; check it with:
 
 ```bash
-curl -sS http://localhost:8080/healthz
+curl -sS http://localhost:8080/health
 # {"status":"ok"}
 
 export API_KEY='<your-generated-key>'
@@ -299,7 +324,7 @@ Key behaviors:
 - `CALCULATOR_API_KEY` is **required** and has no default; missing/blank causes a clear exit-1 startup error. Other invalid configuration (port, rate values, CORS) is also rejected at startup.
 - The binary handles `SIGINT`/`SIGTERM` with graceful shutdown: stops accepting new connections, drains in-flight requests for up to 10s, then force-closes.
 - Server timeouts: `ReadHeaderTimeout=5s`, `ReadTimeout=10s`, `WriteTimeout=15s`, `IdleTimeout=60s`.
-- Health is public at `/healthz`; `/api/v1/ping` requires `X-API-Key` and is the endpoint the frontend uses to verify a key.
+- Health is public at `/health`; `/api/v1/ping` requires `X-API-Key` and is the endpoint the frontend uses to verify a key.
 - If the API is behind a reverse proxy or on an untrusted network, terminate TLS and add edge rate limiting there; the server itself speaks plain HTTP. See [Security notes](#security-notes).
 
 ---
@@ -340,10 +365,10 @@ The repository includes a complete two-service Compose stack:
 
 | File | Purpose |
 | --- | --- |
-| `backend/Dockerfile` | Multi-stage build: `golang:1.24-alpine` compiles a static binary; `alpine:3.21` runtime runs `/app/server` as non-root uid `10001`, with a `/healthz` health check. No `.env`/secret is copied. |
-| `frontend/Dockerfile` | Multi-stage build: `node:24-alpine` runs `npm ci` + `npm run build` with `VITE_API_BASE_URL` build arg; `nginx:1.27-alpine` serves the static bundle. No Node toolchain or secret in the final image. |
-| `frontend/nginx.conf` | SPA fallback (`try_files … /index.html`), `/healthz`, security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), gzip with `Vary: Accept-Encoding`, long-lived caching for hashed assets, no-cache for `index.html`. |
-| `docker-compose.yml` | `backend` + `frontend` services, health checks, `depends_on: service_healthy`, runtime env injection, published ports, build arg for the API URL. |
+| `backend/Dockerfile` | Multi-stage, multi-platform build: build stage runs on `$BUILDPLATFORM` and cross-compiles (`TARGETOS`/`TARGETARCH`); `golang:1.24-alpine` produces a static binary; `alpine:3.21` target runtime runs `/app/server` as non-root uid `10001` with a `/health` health check. No `.env`/secret is copied. |
+| `frontend/Dockerfile` | Multi-stage, multi-platform build: native `$BUILDPLATFORM` `node:24-alpine` runs `npm ci` + `npm run build` with the `VITE_API_BASE_URL` build arg; target-platform `nginx:1.27-alpine` serves the static bundle on `$PORT` (default 80; Cloud Run sets 8080). No Node toolchain or secret in the final image. |
+| `frontend/nginx.conf` | Rendered from `/etc/nginx/templates/default.conf.template` using `$PORT`: SPA fallback (`try_files … /index.html`), `/health` (and `/healthz` local alias), security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), gzip with `Vary: Accept-Encoding`, long-lived caching for hashed assets, no-cache for `index.html`. |
+| `docker-compose.yml` | `backend` + `frontend` services, `/health` health checks, `depends_on: service_healthy`, runtime env injection, published ports, build arg for the API URL. |
 | `.env.example` (root) | Compose environment template: **empty** `CALCULATOR_API_KEY`, ports, `VITE_API_BASE_URL`, `CORS_ALLOWED_ORIGINS`, rate limits. |
 | `backend/.dockerignore`, `frontend/.dockerignore` | Keep local secrets (`.env*` except examples), `.git`, `node_modules`, `dist`, binaries, coverage/logs out of Docker build contexts; runtime images contain only the compiled binary/static bundle (test sources are used only in build stages). |
 
@@ -360,7 +385,7 @@ docker compose up --build
 Wait until both services report healthy (`docker compose ps`). Then open:
 
 - **Frontend:** <http://localhost:3000> — enter the same `CALCULATOR_API_KEY` in the API key dialog.
-- **Backend API:** <http://localhost:8080> — `curl http://localhost:8080/healthz` → `{"status":"ok"}`.
+- **Backend API:** <http://localhost:8080> — `curl http://localhost:8080/health` → `{"status":"ok"}`.
 
 Useful commands:
 
@@ -374,13 +399,13 @@ docker compose up -d --build       # rebuild and run detached
 
 ### Configuration and port overrides
 
-Defaults (also documented in [Required environment variables](#8-required-environment-variables)):
+The Dockerfiles are multi-platform: build for Cloud Run with `--platform linux/amd64` even on Apple Silicon. nginx renders its listen port from `$PORT` (Compose default `80`; Cloud Run injects `8080`), and the Go server reads `PORT` (Compose/Cloud Run use `8080`). Defaults (also documented in [Required environment variables](#8-required-environment-variables)):
 
 | Compose variable | Default | Effect |
 | --- | --- | --- |
 | `CALCULATOR_API_KEY` | **required, no default** | Passed to the backend container at runtime only. Compose refuses to start without it; the backend also exits with a clear error if blank. |
-| `BACKEND_PORT` | `8080` | Host port published to container port `8080`. The Go server always listens on `8080` inside the container. |
-| `FRONTEND_PORT` | `3000` | Host port published to nginx port `80`. |
+| `BACKEND_PORT` | `8080` | Host port published to container port `8080`. The Go server listens on `PORT` (`8080` in Compose/Cloud Run). |
+| `FRONTEND_PORT` | `3000` | Host port published to nginx port `80` (the image's default `$PORT`; Cloud Run injects `PORT=8080` instead). |
 | `VITE_API_BASE_URL` | `http://localhost:8080` | **Build-time** public API URL inlined into the frontend bundle. Must be reachable from the user's browser and match the published backend port. |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Exact browser origin(s) allowed by the backend. Must match how users open the frontend. |
 | `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_INTERVAL` | `60` / `1m` | Passed through to the backend token bucket. |
@@ -413,12 +438,150 @@ The container setup was built and executed in this repository's environment (Doc
 
 - `docker compose config` validated with default values (`published: 8080`/`3000`, `VITE_API_BASE_URL: http://localhost:8080`, `CORS_ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000`). With `CALCULATOR_API_KEY` unset, Compose refuses to start with a required-variable error (Compose v2.10.2 additionally prints a secondary `invalid interpolation format` diagnostic for `:?`; newer Compose versions show the required-variable message alone); the backend image run without the key also exits `1` with `CALCULATOR_API_KEY is required`.
 - Because host port `8080` was occupied by an unrelated service in this environment, the end-to-end run used the documented override (`BACKEND_PORT=18080`, `FRONTEND_PORT=13000`, `VITE_API_BASE_URL=http://localhost:18080`, `CORS_ALLOWED_ORIGINS=http://localhost:13000`) from `docker compose up -d --build`. Both containers reached `healthy`; root `.env` auto-loading was verified via `docker compose config` with a temporary ignored `.env` (removed afterwards).
-- API checks against the running containers: `/healthz` `200 {"status":"ok"}`; `ping` with `X-API-Key` `200 {"message":"pong"}`; calculate miss `{"expression":"(5 + 3) * 2","result":16,"cached":false}` then hit `"cached":true`; no key `401`; CORS actual response and preflight (`204`, `Access-Control-Allow-Origin: http://localhost:13000`, allowed headers/methods) correct.
+- API checks against the running containers: `/health` `200 {"status":"ok"}`; `ping` with `X-API-Key` `200 {"message":"pong"}`; calculate miss `{"expression":"(5 + 3) * 2","result":16,"cached":false}` then hit `"cached":true`; no key `401`; CORS actual response and preflight (`204`, `Access-Control-Allow-Origin: http://localhost:13000`, allowed headers/methods) correct.
 - Real-browser check (headless Chrome against the nginx-served frontend, **10/10 checks**): fresh session prompts for the key and makes no mount request; key verification succeeds against the containerized API; nested-parentheses expression `((2 + 3) * 4)` evaluates to `20` via the API with `X-API-Key`; second submit succeeds; local `2 + @` validation blocks the request with the Go-compatible error; all preflights are `204`; favicon and assets return `200`; no external requests, console errors, or exceptions; key absent from visible DOM.
 - Image/log isolation checks: no API key in either image's config or filesystem; no `.env` in images; frontend bundle contains `http://localhost:18080` (build arg applied) and no key; backend runs as uid `10001`; container logs contain no key, `X-API-Key`, expressions, or errors.
 - One issue was found and fixed during this verification: static files copied with restrictive host permissions (e.g. `favicon.svg` mode `600`) returned `403` from the nginx worker; the frontend Dockerfile now runs `chmod -R a+rX /usr/share/nginx/html`, and favicon/assets return `200`.
+- Final image changes were re-verified locally: Compose (`18080`/`13000`) reached `healthy` with backend `/health` `200` (`/healthz` legacy alias also `200` locally), frontend `/health` `200`, favicon `200`, and API `ping` `200`; a frontend container run with injected `PORT=8080` rendered `listen 8080` and served index/health/favicon on `8080`; `--platform linux/amd64` images report `amd64/linux` and passed local smoke checks (backend health/ping; frontend `PORT=8080`), while native arm64 builds still work for local Compose.
 - A **fresh clone of the committed tree** was then verified from scratch: `make install`, `make test` (Go + 523 Vitest + typecheck), and `make build` passed locally; `docker compose up -d --build` built both images from committed files only, both services reached `healthy`, API miss→hit/CORS, favicon/static headers, and image/log secret-isolation checks passed, and the same real-browser suite passed **10/10** (`((2 + 3) * 4)` → `20`, local validation, preflights, favicon, no leaks/errors).
 - The Compose stack was stopped and removed after verification (`docker compose down`); the default-port configuration is validated by `docker compose config`, while the live runs used the overrides above.
+
+---
+
+## Deployed on Google Cloud Run
+
+The application is **deployed and live** on Google Cloud Run as two independent services in project **`blissful-epoch-495813-j7`**, region **`europe-west1`**.
+
+| Resource | Value |
+| --- | --- |
+| **Frontend (live)** | **<https://calculator-frontend-175230600837.europe-west1.run.app>** |
+| Frontend Cloud Run alias | `https://calculator-frontend-gisfaa23na-ew.a.run.app` (also served and allowed by CORS) |
+| **Backend API (live)** | **<https://calculator-backend-175230600837.europe-west1.run.app>** |
+| Backend Cloud Run alias | `https://calculator-backend-gisfaa23na-ew.a.run.app` |
+| Backend health | <https://calculator-backend-175230600837.europe-west1.run.app/health> → `200 {"status":"ok"}` |
+| Frontend health | <https://calculator-frontend-175230600837.europe-west1.run.app/health> → `200 ok` |
+| GCP project / region | `blissful-epoch-495813-j7` (number `175230600837`) / `europe-west1` |
+| Billing | Enabled on the project (Cloud Run, Artifact Registry, Secret Manager only; no database/Redis/Kubernetes/load balancer) |
+| Artifact Registry | `europe-west1-docker.pkg.dev/blissful-epoch-495813-j7/calculator` (Docker repo `calculator`) |
+| Images | `calculator/backend:v2` (amd64, deployed revision `calculator-backend-00005-z5q`), `calculator/frontend:v1` (amd64, revision `calculator-frontend-00001-rjd`) |
+| Secret | Secret Manager secret `calculator-api-key` (user-managed replication `europe-west1`, version `1`, enabled) |
+| Service accounts | `calculator-backend-sa@blissful-epoch-495813-j7.iam.gserviceaccount.com`, `calculator-frontend-sa@blissful-epoch-495813-j7.iam.gserviceaccount.com` |
+| Public access | `allUsers` → `roles/run.invoker` on both services; `/api/v1/*` is still protected by application-level `X-API-Key`; `/health` and the static frontend are public |
+
+> **API key:** the key is **not** in this README or in the repository, frontend bundle, images, or deployment config plaintext. It exists only in Secret Manager (and is provided separately out-of-band). Retrieve it with:
+> `gcloud secrets versions access latest --secret=calculator-api-key --project=blissful-epoch-495813-j7`
+> Users enter it in the deployed frontend's API key dialog. It is a browser-visible shared demo credential; see the security warning below and [Security notes](#security-notes). Rotate it by adding a new secret version and rolling a new backend revision (see [Changing/rotating the key](#changingrotating-the-key)).
+
+### Deployment architecture
+
+```text
+                     HTTPS (Cloud Run-managed TLS)
+Browser ─────────────────────────────────────────────────────────────┐
+  │                                                                  │
+  ├──► calculator-frontend (Cloud Run, europe-west1)                 │
+  │      nginx serving static Vite bundle on PORT=8080               │
+  │      VITE_API_BASE_URL = https://calculator-backend-...run.app   │
+  │      service account: calculator-frontend-sa                     │
+  │        └─ artifactregistry.reader on repo "calculator"           │
+  │      min 0 / max 3 instances · 1 CPU · 256Mi · concurrency 80    │
+  │      no secrets, no env, no API proxy                            │
+  │                                                                  │
+  └──► calculator-backend (Cloud Run, europe-west1)                  │
+         Go API on PORT=8080 · public HTTPS ingress                 │
+         service account: calculator-backend-sa                     │
+           ├─ artifactregistry.reader on repo "calculator"          │
+           └─ secretmanager.secretAccessor on "calculator-api-key"  │
+         env: CALCULATOR_API_KEY ← secretKeyRef calculator-api-key:latest
+              CORS_ALLOWED_ORIGINS = both frontend Cloud Run URLs   │
+              RATE_LIMIT_REQUESTS=60, RATE_LIMIT_INTERVAL=1m        │
+         min 0 / max 3 instances · 1 CPU · 256Mi · concurrency 80   │
+         /api/v1/* requires X-API-Key + per-instance token bucket   │
+         /health is public; in-memory result cache + rate limiter   │
+```
+
+- **No extra infrastructure:** no Cloud SQL, no Redis/Memorystore, no GKE/Kubernetes, no load balancer, no Cloud Build pipeline, no VPC connector, no custom domain. Images were built locally with Docker (`--platform linux/amd64`) and pushed to Artifact Registry; `gcloud run deploy` created the services. The backend keeps the existing in-memory cache and rate limiter — both are **instance-local** and may reset on restart/cold start (see [Known limitations](#16-known-limitations)).
+- **APIs enabled:** `run.googleapis.com`, `artifactregistry.googleapis.com`, `secretmanager.googleapis.com`, `iam.googleapis.com` (plus pre-existing `serviceusage.googleapis.com`). Cloud Build is **not** enabled/required for this deployment.
+- **Runtime service accounts & least privilege:** neither service uses the default compute service account. `calculator-backend-sa` has only `roles/artifactregistry.reader` on repo `calculator` and `roles/secretmanager.secretAccessor` on secret `calculator-api-key`; `calculator-frontend-sa` has only `roles/artifactregistry.reader` on repo `calculator` and no secret access.
+- **Secret injection:** `CALCULATOR_API_KEY` is a `secretKeyRef` (`calculator-api-key:latest`) in the backend service env; no plaintext key appears in the service spec, image, Dockerfile, build args, deployment commands/scripts, or repository. Only the backend service account can read the secret.
+- **CORS:** `CORS_ALLOWED_ORIGINS` is set to the two exact frontend Cloud Run URLs (canonical and legacy alias), **no wildcard**. Allowed methods `GET, POST, OPTIONS`; allowed headers `Content-Type, X-API-Key`; preflight `OPTIONS` is answered before auth/rate limiting (`204`, no API key required). Disallowed origins receive no `Access-Control-Allow-Origin` header.
+- **Ports:** Cloud Run injects `PORT=8080` for both services. The Go backend reads `PORT` from the environment (it listens on `:8080`); the frontend nginx template renders `listen $PORT` and serves the SPA on `8080`. Local Docker Compose keeps its default port `80` in the image and maps host `3000` → `80`.
+- **Health path:** the canonical health endpoint is **`/health`**. Cloud Run's front end intercepts the exact `/healthz` path before the container (external `/healthz` returns a Google 404 while `/health` reaches the app), so Cloud Run checks use `/health`; `/healthz` remains a local/legacy alias and is tested locally. This was found and fixed during deployment (see verification record).
+- **Scaling/cost controls:** both services: `--min-instances=0` (scale to zero), `--max-instances=3`, `--cpu=1`, `--memory=256Mi`, `--concurrency=80`, `--timeout=30s`. No always-on instances, database, or load balancer; Artifact Registry holds a few small images and Secret Manager one secret version, keeping baseline cost minimal (Cloud Run request/CPU charges apply when used; no budget alert was configured).
+
+### How this deployment was built
+
+Reproducible outline (no key literal anywhere; substitute your own project/URLs; key generated into Secret Manager, never a script/source file):
+
+```bash
+export PROJECT=blissful-epoch-495813-j7 REGION=europe-west1
+gcloud config set project "$PROJECT"
+gcloud services enable run.googleapis.com artifactregistry.googleapis.com \
+  secretmanager.googleapis.com iam.googleapis.com --project "$PROJECT"
+
+# Artifact Registry repository + dedicated runtime service accounts
+gcloud artifacts repositories create calculator --repository-format=docker \
+  --location "$REGION" --project "$PROJECT"
+gcloud iam service-accounts create calculator-backend-sa --project "$PROJECT"
+gcloud iam service-accounts create calculator-frontend-sa --project "$PROJECT"
+
+# Secret: generate into a private temp file (never echoed/committed), upload, then delete
+umask 077
+openssl rand -hex 24 > /tmp/calculator-api-key
+gcloud secrets create calculator-api-key --data-file=/tmp/calculator-api-key \
+  --replication-policy=user-managed --locations "$REGION" --project "$PROJECT"
+rm -f /tmp/calculator-api-key
+gcloud secrets add-iam-policy-binding calculator-api-key --project "$PROJECT" \
+  --member="serviceAccount:calculator-backend-sa@${PROJECT}.iam.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
+for sa in calculator-backend-sa calculator-frontend-sa; do
+  gcloud artifacts repositories add-iam-policy-binding calculator --location "$REGION" --project "$PROJECT" \
+    --member="serviceAccount:${sa}@${PROJECT}.iam.gserviceaccount.com" --role="roles/artifactregistry.reader"
+done
+
+# Build and push amd64 images (Cloud Run runs linux/amd64)
+gcloud auth configure-docker "${REGION}-docker.pkg.dev"
+REG="${REGION}-docker.pkg.dev/${PROJECT}/calculator"
+docker build --platform linux/amd64 -t "${REG}/backend:v2" ./backend
+docker push "${REG}/backend:v2"
+docker build --platform linux/amd64 --build-arg VITE_API_BASE_URL="https://<backend-url>" \
+  -t "${REG}/frontend:v1" ./frontend
+docker push "${REG}/frontend:v1"
+
+# Backend: secret injected at runtime, exact-origin CORS, scale-to-zero, capped instances
+gcloud run deploy calculator-backend --project "$PROJECT" --region "$REGION" \
+  --image "${REG}/backend:v2" --service-account "calculator-backend-sa@${PROJECT}.iam.gserviceaccount.com" \
+  --allow-unauthenticated --port 8080 --memory 256Mi --cpu 1 --concurrency 80 \
+  --min-instances 0 --max-instances 3 --timeout 30s \
+  --set-secrets "CALCULATOR_API_KEY=calculator-api-key:latest" \
+  --set-env-vars "RATE_LIMIT_REQUESTS=60,RATE_LIMIT_INTERVAL=1m"
+
+# Frontend: backend URL baked at build time; nginx listens on Cloud Run's PORT
+gcloud run deploy calculator-frontend --project "$PROJECT" --region "$REGION" \
+  --image "${REG}/frontend:v1" --service-account "calculator-frontend-sa@${PROJECT}.iam.gserviceaccount.com" \
+  --allow-unauthenticated --port 8080 --memory 256Mi --cpu 1 --concurrency 80 \
+  --min-instances 0 --max-instances 3 --timeout 30s
+
+# Set CORS to the exact deployed frontend URLs (use an env-vars file for comma-separated origins)
+# gcloud run services update calculator-backend --region "$REGION" --env-vars-file cors-env.yaml
+```
+
+(During this deployment the backend URL was `https://calculator-backend-175230600837.europe-west1.run.app`; the frontend was built against it, then CORS was set to both frontend Cloud Run URLs. `gcloud run services update --update-env-vars` rejects commas inside values on this SDK version, so the final CORS update used an env-vars YAML file; the secret binding was preserved.)
+
+### Deployment verification record
+
+All checks below were executed against the live Cloud Run URLs (Docker CLI 27.2.0, `gcloud` 572.0.0, region `europe-west1`):
+
+- **Build/deploy:** initial backend deployment failed with `exec format error` because local images were arm64; Dockerfiles were made multi-platform and rebuilt with `--platform linux/amd64` (images report `amd64/linux`). Backend revision `calculator-backend-00005-z5q` and frontend revision `calculator-frontend-00001-rjd` are serving 100% of traffic; the failed arm64 revision and stale arm64 tag were deleted. Both services report healthy (Cloud Run startup TCP probe succeeded on port 8080).
+- **Health:** `GET https://calculator-backend-175230600837.europe-west1.run.app/health` → `200 {"status":"ok"}`; `GET https://calculator-frontend-175230600837.europe-west1.run.app/health` → `200 ok`. (`/healthz` on the public Cloud Run hostname returns Google's 404 because the edge intercepts it; `/healthz/` reaches the app as a 404 route; the app's `/health` works — see endpoint docs.)
+- **Valid calculation with secret-backed API key:** `POST /api/v1/calculate` with `X-API-Key` → `{"expression":"(5 + 3) * 2","result":16,"cached":false}`, then identical request → `{"expression":"(5 + 3) * 2","result":16,"cached":true}`; `7 * 6` → `42`; `1 / 0` → `400 {"error":{"code":"division_by_zero","message":"Division by zero at position 3"}}`; `ping` → `200 {"message":"pong"}`. This proves Secret Manager injection and application-level auth are working.
+- **No/invalid API key rejected:** missing key and wrong key on `/api/v1/ping` and `/api/v1/calculate` → `401 {"error":{"code":"unauthorized","message":"Missing or invalid API key"}}`, with no `X-RateLimit-*` headers; health remains public.
+- **CORS from deployed frontend:** preflight `OPTIONS /api/v1/calculate` **without an API key**, `Origin: https://calculator-frontend-175230600837.europe-west1.run.app` (and the legacy frontend alias) → `204` with `Access-Control-Allow-Origin` equal to that origin, `Access-Control-Allow-Methods: GET, POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type, X-API-Key`, `Access-Control-Max-Age: 600`, `Vary: Origin`. Actual keyed GET/POST responses carry `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers: Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-Request-Id`. A disallowed origin (`https://evil.example`) receives no CORS headers; no wildcard is configured.
+- **Full browser flow (real Chrome against the deployed frontend, 10/10 checks):** fresh session auto-opens the API-key dialog with **no mount API request**; key verification succeeds against the Cloud Run backend and stores the session key; nested-parentheses expression `((2 + 3) * 4)` evaluates to **20** through the deployed API and second submit also returns 20; two calculate POSTs carry `X-API-Key`; CORS preflights return `204`; local invalid expression `2 + @` is blocked with zero API calls and the Go-compatible error; deployed nginx serves `favicon.svg`/assets `200`; no external requests, console errors, or uncaught exceptions; key absent from visible DOM.
+- **Frontend key absence / build wiring:** deployed JS bundle contains the backend Cloud Run URL (`calculator-backend-175230600837`) exactly once and **0 occurrences** of the API key; the frontend service has no env vars (`null`) and no secret binding; `index.html`/assets return `200` with `Cache-Control: no-cache` for HTML, security headers, and gzip `Vary: Accept-Encoding`; `/health` `200`.
+- **Secret/IAM isolation:** backend service spec has `CALCULATOR_API_KEY` as `valueFrom.secretKeyRef` (`calculator-api-key`, key `latest`) — no plaintext; secret IAM grants `secretmanager.secretAccessor` only to `calculator-backend-sa`; both services are public via `allUsers` `run.invoker` (frontend public; backend protected by app API key); repo reader grants only the two runtime SAs; secret has user-managed replication in `europe-west1`; image configs/files and container logs contain no API key; Cloud Run logs contain no key, no expressions, and zero error-severity entries.
+- **Cleanup:** temporary local images, failed revision, stale arm64 tag, and temp credentials/key files were removed where appropriate; the two Cloud Run services, Artifact Registry images, Secret Manager secret, and runtime SAs remain deployed. No Cloud SQL/Redis/GKE/LB/Cloud Build resources were created.
+
+**Deployment caveats:** Cloud Run's managed HTTPS is used at the edge, but this remains a **demo deployment with a browser-visible shared API key**; the backend is public behind that key and failed-key attempts are not rate limited (no Cloud Armor/WAF). Cache and rate limiting are instance-local (up to 3 instances). See [Known limitations](#16-known-limitations) and [Security notes](#security-notes).
 
 ---
 
@@ -465,6 +628,28 @@ RATE_LIMIT_INTERVAL=1m
 - Compose loads root `.env` automatically; use `--env-file another.env` for a different file; shell environment variables override `.env`.
 - `backend/.env` and `frontend/.env` are for non-Docker local development only; they are not used by Compose.
 
+### Google Cloud Run deployment
+
+The live Cloud Run services do **not** read local `.env` files. Their configuration is:
+
+| Setting | Backend (`calculator-backend`) | Frontend (`calculator-frontend`) |
+| --- | --- | --- |
+| `CALCULATOR_API_KEY` | **Secret Manager** `calculator-api-key:latest`, injected as `secretKeyRef` (`secretmanager.secretAccessor` on `calculator-backend-sa`) | Not present (no env/secret); users enter it in the dialog |
+| `CORS_ALLOWED_ORIGINS` | Both exact frontend Cloud Run URLs: `https://calculator-frontend-175230600837.europe-west1.run.app,https://calculator-frontend-gisfaa23na-ew.a.run.app` | n/a |
+| `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_INTERVAL` | `60` / `1m` | n/a |
+| `PORT` | `8080`, injected by Cloud Run; the Go server reads it | `8080`, injected by Cloud Run; nginx template renders `listen $PORT` |
+| `VITE_API_BASE_URL` | n/a | **Build-time** arg = `https://calculator-backend-175230600837.europe-west1.run.app` (inlined in the bundle, not an env var at runtime) |
+| Other | No database/Redis/cache env; in-memory cache and rate limiter | No API proxy, no secrets, no env |
+
+Retrieve the key (never commit it or put it in the README/frontend env):
+
+```bash
+gcloud secrets versions access latest --secret=calculator-api-key \
+  --project=blissful-epoch-495813-j7
+```
+
+To change the key: add a new secret version, roll a new backend revision so `secretKeyRef` picks up `latest` (for example `gcloud run services update calculator-backend --region=europe-west1 --update-secrets=CALCULATOR_API_KEY=calculator-api-key:latest`), then enter the new key via **Update API key** in the UI. Old keys are rejected after the new revision is serving; existing instances may briefly serve the prior revision during rollout.
+
 ### Changing/rotating the key
 
 1. Generate a new key (`openssl rand -hex 24`).
@@ -478,7 +663,7 @@ RATE_LIMIT_INTERVAL=1m
 ### Mechanism
 
 - The expected key is read at startup from `CALCULATOR_API_KEY` only. There is **no default, no hardcoded key, and no public endpoint that exposes it**; missing/blank configuration refuses startup.
-- Clients send the key in the **`X-API-Key`** request header on both protected endpoints (`GET /api/v1/ping`, `POST /api/v1/calculate`). `GET /healthz` is public and key-independent.
+- Clients send the key in the **`X-API-Key`** request header on both protected endpoints (`GET /api/v1/ping`, `POST /api/v1/calculate`). `GET /health` is public and key-independent.
 - Comparison is constant-time over SHA-256 digests (`subtle.ConstantTimeCompare`). Missing and invalid keys return the **identical** `401` envelope, so callers cannot distinguish "no key" from "wrong key". An empty configured key fails closed (all requests rejected).
 - If multiple `X-API-Key` headers are sent, only the first value is used; a later valid duplicate cannot rescue a wrong/empty first one. Keys are matched exactly (the configured key is trimmed at startup; request values are not normalized). Header-name lookup is case-insensitive as usual HTTP.
 - Authentication runs **before** rate limiting and body parsing: unauthenticated requests return `401`, carry no `X-RateLimit-*` headers, and consume no quota. Every protected request must carry a valid key, including cache hits, and `/api/v1/ping` shares the per-IP bucket with `/api/v1/calculate`.
@@ -506,9 +691,17 @@ A production deployment should **not** distribute a shared API credential to bro
 
 The current code keeps the key out of the bundle, env, logs, URLs, and server logs, and verifies it before storing — but that does not make a browser-held shared key secret. See [Known limitations](#16-known-limitations) and [Security notes](#security-notes).
 
+### Secret storage in the live Cloud Run deployment
+
+- The deployed key exists **only in Secret Manager**: secret `calculator-api-key`, user-managed replication in `europe-west1`, version `1`. It is not in this README, repository, Dockerfiles, Compose, frontend env/build args, images, bundle, or logs.
+- The backend service injects it as `CALCULATOR_API_KEY` via `secretKeyRef` (`calculator-api-key:latest`). Only `calculator-backend-sa@blissful-epoch-495813-j7.iam.gserviceaccount.com` has `roles/secretmanager.secretAccessor` on the secret; the frontend service account has no secret access, and the frontend has no env vars.
+- Retrieve it only when needed, out-of-band: `gcloud secrets versions access latest --secret=calculator-api-key --project=blissful-epoch-495813-j7`. Enter it in the deployed frontend's API key dialog. Users of the public frontend can read it from their browser/devtools — it is a **browser-exposed demo credential**, not a production secret; see [Browser exposure and production deployment](#browser-exposure-and-production-deployment).
+- The deployed backend is publicly reachable over HTTPS and rejects `/api/v1/*` without the key (`401`), but any holder of the shared key can call it (within the per-instance rate limit). Failed-key attempts are not rate limited; add an edge/WAF/credential-management layer for production.
+
 ### Key rotation
 
-Update `CALCULATOR_API_KEY` in `backend/.env` or root `.env`, restart/recreate the backend, then use **Update API key** in the app. Chrome/other clients holding the old key receive `401` and are prompted to re-enter the new one.
+- **Local/Compose:** update `CALCULATOR_API_KEY` in `backend/.env` or root `.env`, restart/recreate the backend, then use **Update API key** in the app.
+- **Cloud Run:** add a new secret version and roll a new backend revision that reads `latest`, e.g. `gcloud secrets versions add calculator-api-key --data-file=- --project=blissful-epoch-495813-j7` (pipe a newly generated key) followed by `gcloud run services update calculator-backend --region=europe-west1 --update-secrets=CALCULATOR_API_KEY=calculator-api-key:latest`; then enter the new key in the UI. Old keys are rejected once the new revision serves traffic; clients holding them receive `401` and are prompted to re-enter the key. Do not put keys in scripts, source, or the README.
 
 ---
 
@@ -524,8 +717,8 @@ Rate limiting is an in-memory **token bucket per direct client IP** (`internal/r
 - **Denial:** empty bucket → `429 Too Many Requests`, `Retry-After` (whole seconds, rounded up, minimum 1), and the standard envelope `{"error":{"code":"rate_limit_exceeded","message":"Rate limit exceeded. Try again later."}}`. The next handler is not called.
 - **Ordering:** authentication → rate limiting → content-type/body/JSON validation → compile → cache → evaluate. Invalid/missing API keys return `401` with no `X-RateLimit-*` headers and consume no quota. Authenticated malformed/`415` requests still consume one token; an exhausted bucket returns `429` before the body is parsed, even for a cached expression. Cache hits consume quota like misses.
 - **Concurrency and cleanup:** the limiter uses `sync.Mutex`; refill and cleanup use one clock read per `Allow` call. Buckets idle for at least one full interval are indistinguishable from fresh buckets and are pruned opportunistically during `Allow`, at most once per `min(interval, 1m)`; memory stays bounded by recently active clients within the sweep window. A backward clock jump adds no tokens and does not rewind timestamps. Tests cover concurrent requests/cleanup, IPv4/IPv6, same-IP/different-port sharing, per-IP isolation, exact burst boundaries, fractional refills, `Retry-After` rounding/overflow, and backward clocks.
-- **Exemptions:** `/healthz` and allowed-origin CORS preflight (`OPTIONS` with `Access-Control-Request-Method`) are answered before auth/rate limiting and are not counted. Methods outside Chi's recognized set (e.g. `BREW`) are rejected with `405` before group middleware.
-- **Scope/limits:** per process; resets on restart and is **not shared across instances**. `/api/v1/ping` and `/api/v1/calculate` share one bucket per IP. Failed API-key attempts are **not** rate limited because auth runs first — protect credential guessing at the edge (see [Known limitations](#16-known-limitations)).
+- **Exemptions:** `/health` and allowed-origin CORS preflight (`OPTIONS` with `Access-Control-Request-Method`) are answered before auth/rate limiting and are not counted. Methods outside Chi's recognized set (e.g. `BREW`) are rejected with `405` before group middleware.
+- **Scope/limits:** per process; resets on restart and is **not shared across instances**. `/api/v1/ping` and `/api/v1/calculate` share one bucket per IP. Failed API-key attempts are **not** rate limited because auth runs first — protect credential guessing at the edge (see [Known limitations](#16-known-limitations)). **On Cloud Run** the service can run up to 3 instances, each with its own in-memory bucket: an IP can effectively burst up to ~3× the per-instance limit if requests land on different instances, and buckets reset on cold starts/restarts; no Redis or shared limiter is used (by design).
 - **Non-goals:** no distributed limiter/Redis, no `X-Forwarded-For` trust, no per-user/route weighting, no hard global bucket cap. For internet-facing deployments add an edge/gateway limiter.
 
 ### Configuration
@@ -547,25 +740,27 @@ RATE_LIMIT_REQUESTS=2
 RATE_LIMIT_INTERVAL=5s
 ```
 
-Compose passes `RATE_LIMIT_REQUESTS`/`RATE_LIMIT_INTERVAL` from root `.env` to the backend. Invalid values fail startup with a clear configuration error. `GET /healthz` remains available while a client is limited. For manual testing, lower the limit and restart (`make dev-backend` or recreate the Compose backend). The `X-RateLimit-Remaining`/`Retry-After` headers show current state; see [Example curl requests and responses](#12-example-curl-requests-and-responses) for a verified `429`.
+Compose passes `RATE_LIMIT_REQUESTS`/`RATE_LIMIT_INTERVAL` from root `.env` to the backend; the live Cloud Run backend has `RATE_LIMIT_REQUESTS=60` and `RATE_LIMIT_INTERVAL=1m` set at the service level. Invalid values fail startup with a clear configuration error. `GET /health` remains available while a client is limited. For manual testing, lower the limit and restart (`make dev-backend` or recreate the Compose backend) or update the Cloud Run service env and roll a revision. The `X-RateLimit-Remaining`/`Retry-After` headers show current state; see [Example curl requests and responses](#12-example-curl-requests-and-responses) for a verified `429`.
 
 ---
 
 ## 11. API endpoint documentation
 
-Base URL: `http://localhost:8080` for local dev and Docker defaults (`http://localhost:18080` in the overridden Compose verification). All responses that carry a body are JSON (`Content-Type: application/json`, `X-Content-Type-Options: nosniff`); allowed-origin CORS preflights are `204` with an empty body. Header names are case-insensitive.
+Base URLs: **live Cloud Run backend** <https://calculator-backend-175230600837.europe-west1.run.app>; local dev/Docker default `http://localhost:8080` (`http://localhost:18080` in the overridden Compose verification). The same contract applies to both. All responses that carry a body are JSON (`Content-Type: application/json`, `X-Content-Type-Options: nosniff`); allowed-origin CORS preflights are `204` with an empty body. Header names are case-insensitive.
 
 | Method | Path | Auth | Rate limited | Success response |
 | --- | --- | --- | --- | --- |
-| `GET` | `/healthz` | Public | No | `200 {"status":"ok"}` |
+| `GET` | `/health` | Public | No | `200 {"status":"ok"}` |
 | `GET` | `/api/v1/ping` | `X-API-Key` | Yes | `200 {"message":"pong"}` |
 | `POST` | `/api/v1/calculate` | `X-API-Key` | Yes | `200 {"expression":"...","result":16,"cached":false}` |
 
 `GET /api/v1/ping` is a protected connectivity probe and the endpoint the frontend uses to verify a user-entered key: `200 {"message":"pong"}` means accepted, `401` missing/invalid, `429` rate limited. `POST /api/v1/calculate` evaluates an expression and serves a cached result for the same exact expression when available. There is no dedicated/public verification route and no public endpoint exposes the expected key.
 
-### `GET /healthz`
+### `GET /health`
 
-Public liveness probe; independent of auth, rate limiting, cache, and config beyond startup. Returns `200 {"status":"ok"}`. Used by Docker/Compose health checks.
+Canonical public liveness probe; independent of auth, rate limiting, cache, and config beyond startup. Returns `200 {"status":"ok"}`. Used by Docker/Compose/Cloud Run checks (the backend Dockerfile, Compose, and deployment checks use `/health`).
+
+**Legacy `/healthz` alias:** the router still serves `/health` and `/healthz` locally for backward compatibility, but **Cloud Run's front end intercepts the exact `/healthz` path before it reaches the container** — external `GET https://<backend>/healthz` returns Google's 404, while `/health` returns the app's `200 {"status":"ok"}` (and `/healthz/` reaches the app as a normal 404 route). Use `/health` on Cloud Run; `/healthz` remains available for local dev/Compose and existing local tests.
 
 ### `GET /api/v1/ping`
 
@@ -666,6 +861,7 @@ Successful calculation results are cached **in process memory** for **5 minutes*
 - **Ordering:** authenticate → rate limit → content-type/body/JSON validation → syntax compile/validate → cache lookup → (hit return) → evaluate → store success → respond. Even a cached expression still requires a valid key, consumes rate-limit quota (`429` when exhausted), and fails `400` if syntactically invalid. Caching only skips evaluation for valid, already-cached expressions.
 - **Cleanup and memory:** lazy and unsupervised — no background goroutine and no `Close`. Reading an expired entry deletes it and returns a miss. A full sweep deletes all expired entries on writes (`Set`) and on cache misses/expired lookups, at most once per `min(TTL, 1m)` (once a minute at default TTL); valid hits never sweep and unexpired entries are never evicted. An idle cache or all-hit workload may retain expired entries until the next write, miss, or expired lookup; there is **no hard entry cap or LRU eviction**. Memory is bounded by aggregate write volume over `TTL + sweep lag`; per-IP limits bound each client's write rate, but the cache is shared across clients and many IPs or a raised limit can retain more entries. Restart clears everything.
 - **Concurrency:** `sync.RWMutex`; valid hits take only the read lock and return without mutating; writes, misses, expired deletions, and sweeps take the write lock. A miss releases the read lock before taking the write lock; each operation reads the injectable clock once. Expiry/cleanup is tested deterministically with a fake clock, not real waits.
+- **Cloud Run:** the cache is **instance-local** (up to 3 instances), not shared across instances or persisted. A request routed to a different/new instance may report `cached:false` and re-evaluate; cold starts and restarts clear entries. This is intentional — the existing in-memory cache is retained with no Redis/database; a multi-instance deployment cannot expect globally consistent hits.
 
 ### Error format
 
@@ -694,7 +890,7 @@ Error messages include a 1-based character position when tied to a token/operato
 
 ### CORS
 
-The API allows browser requests from origins listed in `CORS_ALLOWED_ORIGINS` (exact match; `*` wildcard supported for local experimentation). Preflight (`OPTIONS` with allowed `Origin` and `Access-Control-Request-Method`) is answered before auth/rate limiting with `204` and:
+The API allows browser requests from origins listed in `CORS_ALLOWED_ORIGINS` (exact match; `*` wildcard supported for local experimentation only — **not used in the live deployment**). The live Cloud Run backend allows exactly the two frontend Cloud Run origins: `https://calculator-frontend-175230600837.europe-west1.run.app` and `https://calculator-frontend-gisfaa23na-ew.a.run.app`. Preflight (`OPTIONS` with allowed `Origin` and `Access-Control-Request-Method`) is answered before auth/rate limiting **without requiring an API key** with `204` and:
 
 - `Access-Control-Allow-Origin`: request origin
 - `Access-Control-Allow-Methods`: `GET, POST, OPTIONS`
@@ -708,17 +904,17 @@ Allowed actual responses (including errors `400`, `401`, `413`, `415`, `429`, `5
 
 ## 12. Example curl requests and responses
 
-> Replace `<your-generated-key>` with the key from `backend/.env` / root `.env`. Never commit real keys or paste them into shared logs. Responses below were captured against a freshly started backend; `Date`, `X-Request-Id`, and exact rate-limit remaining values vary per request/run. The capture run used `RATE_LIMIT_REQUESTS=10` and `RATE_LIMIT_INTERVAL=1m` so the examples fit in one bucket — with the default 60/minute, `X-RateLimit-Limit` is `60` and remaining starts at `59`. Response header names are case-insensitive (`X-Ratelimit-*` is Go's canonical wire spelling of `X-RateLimit-*`).
+> Replace `<your-generated-key>` with the key from the API key dialog/Secret Manager for the deployment, or your local key for local dev. Never commit real keys or paste them into shared logs. Responses below were captured against a freshly started local backend; `Date`, `X-Request-Id`, and exact rate-limit remaining values vary per request/run. The capture run used `RATE_LIMIT_REQUESTS=10` and `RATE_LIMIT_INTERVAL=1m` so the examples fit in one bucket — with the default 60/minute, `X-RateLimit-Limit` is `60` and remaining starts at `59`. Response header names are case-insensitive (`X-Ratelimit-*` is Go's canonical wire spelling of `X-RateLimit-*`). The **live Cloud Run backend** has the identical contract at `https://calculator-backend-175230600837.europe-west1.run.app` (use `https://calculator-frontend-175230600837.europe-west1.run.app` as the `Origin` for preflight tests); `/health` is the health path on Cloud Run (`/healthz` is edge-intercepted there).
 
 ```bash
-export API_BASE='http://localhost:8080'        # http://localhost:18080 in the overridden Compose run
+export API_BASE='http://localhost:8080'        # local dev; or https://calculator-backend-175230600837.europe-west1.run.app (Cloud Run)
 export API_KEY='<your-generated-key>'
 ```
 
 ### Health check (public, no key)
 
 ```bash
-curl -i "$API_BASE/healthz"
+curl -i "$API_BASE/health"
 ```
 
 ```http
@@ -891,7 +1087,7 @@ Vary: Origin
 ...
 ```
 
-For Compose defaults, use `Origin: http://localhost:3000` (or the configured `CORS_ALLOWED_ORIGINS`). Actual allowed responses (including `200`, `400`, `401`, `429`) carry `Access-Control-Allow-Origin` plus `Access-Control-Expose-Headers`.
+For Compose defaults, use `Origin: http://localhost:3000`; for the live Cloud Run deployment, use `Origin: https://calculator-frontend-175230600837.europe-west1.run.app` (or its Cloud Run alias) — both are configured. Actual allowed responses (including `200`, `400`, `401`, `429`) carry `Access-Control-Allow-Origin` plus `Access-Control-Expose-Headers`. Preflight requires no API key; disallowed origins receive no CORS headers.
 
 ---
 
@@ -940,8 +1136,8 @@ Notes:
 - Backend tests use Go's standard `testing` package and `testing.F`; test files live beside the packages (`*_test.go`) plus `cmd/server/server_test.go`. Fuzz seed corpora run under normal `go test`; extended fuzzing is optional.
 - Frontend tests live in `App.test.tsx` and `src/{services,lib}/*.test.ts`; they use Vitest + React Testing Library + jest-dom + jsdom with strict `mockBackend`/`fetchMock` helpers that reject unexpected requests.
 - For deterministic runs after changes, run `make test-backend-race`, a few `go test -shuffle=on` seeds, and several frontend shuffle seeds (e.g. `--sequence.seed=16`, `43`, `1`).
-- A fresh clone check was performed: `make install`, `make test` (Go + 523 Vitest + typecheck), `make test-backend-race`, `make test-backend-shuffle`, `make build`, and empty-key startup refusal all pass.
-- Docker builds/tests were run after the test suite; the container setup does not change the test suites or counts above.
+- Fresh-clone checks were performed (`make install`, `make test` — Go + 523 Vitest + typecheck, `make test-backend-race`, `make test-backend-shuffle`, `make build`, empty-key startup refusal, and Compose build/run); see [Run with Docker Compose](#run-with-docker-compose) and [Deployed on Google Cloud Run](#deployed-on-google-cloud-run) for the verification records.
+- Docker/Cloud Run builds and live probes were run after the test suites; they do not change the test suites or counts above. Live Cloud Run verification used temporary scripts and the deployed services, not a committed E2E suite.
 - `go test -fuzz` may write corpus artifacts under `testdata/fuzz`; none are committed.
 
 ---
@@ -952,10 +1148,10 @@ Notes:
 
 | Area | Tests | Coverage / evidence |
 | --- | --- | --- |
-| **Backend (Go)** | **22 test files; 193 test functions + 2 fuzz targets** | **98.7% of statements overall**. `auth`, `config`, `httpjson`, `ratelimit`, `resultcache`, **`httpapi` = 100%**; `calculator` 99.2%; `cmd/server` 84.6% (process/lifecycle paths covered by tests + live smoke). |
+| **Backend (Go)** | **22 test files; 194 test functions + 2 fuzz targets** | **98.7% of statements overall**. `auth`, `config`, `httpjson`, `ratelimit`, `resultcache`, **`httpapi` = 100%**; `calculator` 99.2%; `cmd/server` 84.6% (process/lifecycle paths covered by tests + live smoke). |
 | **Frontend (Vitest/RTL)** | **523 tests** in 5 files: App 104, API service 104, error mapping 48, expression validator 256, API key storage 11 | Behavioural/contract coverage of every checklist area; no frontend coverage provider was added (see notes). |
 | **Stability** | `-race`, `-shuffle`, repeated runs, fuzz | `go test -race`, shuffled seeds, repeated stress, fuzz targets (`FuzzEvaluate`, `FuzzCalculateHandler`), 110/110 frontend shuffled runs (seeds 1–100 + 16/43 ×5), fresh-clone verification. |
-| **Live verification** | Temporary review probes (not committed CI) | 80/80 real-browser E2E (local backend), 5/5 live rate-limit UI (**429** hint/chips/key retention/retry), Docker Compose stack 10/10 browser + API/image/log checks; reviewer independent: 100/100 shuffled seeds, 23/23 live API probes, 15/15 browser checks, mixed-concurrency/ordering/500 probes, fuzz runs. |
+| **Live verification** | Temporary review/deployment probes (not committed CI) | 80/80 real-browser E2E (local backend), 5/5 live rate-limit UI (**429** hint/chips/key retention/retry), Docker Compose stack 10/10 browser + API/image/log checks; **live Cloud Run**: health, auth (401/200), calculate miss→hit, CORS preflight without key + actual/disallowed origins, 10/10 real-browser full-flow checks, bundle/key and image/log/IAM inspection; reviewer independent: 100/100 shuffled seeds, 23/23 live API probes, 15/15 browser checks, mixed-concurrency/ordering/500 probes, fuzz runs. |
 
 Coverage commands:
 
@@ -981,7 +1177,7 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 - Config: defaults, custom values, invalid ports/rate values, legacy env ignored, CORS parsing; no secret in errors.
 - Auth: missing/empty/wrong/prefix/suffix/case-wrong keys, header-name casing, duplicate `X-API-Key` first-wins, padded/embedded spaces, 4096-byte exact keys, off-by-one/8192-byte wrong keys, empty configured key fail-closed, identical `401` with no quota, key never logged/exposed (responses, headers, CORS preflight, panic/500 paths, logs, query-only keys), no public verification endpoint, health public.
 - Rate limiter: capacity/refill with injected clock (including backward jumps), per-key isolation, same-IP/different-port sharing, IPv4/IPv6, idle cleanup/concurrent cleanup, `Retry-After` rounding/overflow/proportions, middleware headers/`429`, exact 60/min default, HTTP concurrency across clients, ordering vs auth/routing.
-- Handlers/router: health/ping/auth/CORS/`404`/`405`+`Allow`/protected-method/extension-method behavior; shared error-envelope matrix (`400/401/404/405/413/415/429/500`, content-type, nosniff, CORS, no leaks); calculate validation (malformed/missing/null/empty/wrong-type, unknown/trailing/duplicate fields, content-type variants, whitespace body, invalid UTF-8/lone surrogates/valid pairs, 16 KiB boundary/oversized/chunked/declared/body-read errors, deep nesting, echo/JSON matching, `-0`, expression error mapping, `405`/`BREW`, `cached` flag, cache hit/miss/expiry/exact keys/long keys/malformed-cached tolerance, validation-before-cache, auth/rate-before-cache, malformed-vs-throttled ordering, unexpected-error 500 helper direct test).
+- Handlers/router: health (`/health` canonical and `/healthz` local alias, public, no rate limit, 405/`Allow`), ping/auth/CORS/`404`/`405`+`Allow`/protected-method/extension-method behavior; shared error-envelope matrix (`400/401/404/405/413/415/429/500`, content-type, nosniff, CORS, no leaks); calculate validation (malformed/missing/null/empty/wrong-type, unknown/trailing/duplicate fields, content-type variants, whitespace body, invalid UTF-8/lone surrogates/valid pairs, 16 KiB boundary/oversized/chunked/declared/body-read errors, deep nesting, echo/JSON matching, `-0`, expression error mapping, `405`/`BREW`, `cached` flag, cache hit/miss/expiry/exact keys/long keys/malformed-cached tolerance, validation-before-cache, auth/rate-before-cache, malformed-vs-throttled ordering, unexpected-error 500 helper direct test).
 - Cache (`internal/resultcache`, 100%): `DefaultTTL=5m`; invalid TTL panic; nil options/clock; miss/hit; ±1ns/exact-5m boundary; hits do not refresh TTL; overwrite refreshes; exact/whitespace keys; lazy expiry removal; sweep on Set/Get-miss/expired preserving unexpired; sweep interval cap/frequency; zero-time clock; memory bound under writes; concurrent reads/writes/sweeps/clock and one clock read/op under `-race`.
 - Concurrency & fuzzing: `TestMixedConcurrentHTTPRequests` (52 concurrent + follow-up across 4 IPs incl. IPv6; IP A exactly 20 allowed/10×429; warm/cold cache; valid/invalid/malformed; CORS; one log per request, fixed fields, no leaks, no 5xx); `FuzzCalculateHandler` (39 seeds, two identical requests through full router: only 200/400/413/415, exact success/error envelopes, miss→hit, errors repeat and never cache, no key/header/log leaks; 5s extended fuzz clean); server lifecycle (config errors, port conflict, signal shutdown, drain, forced timeout, serve errors, per-server cache isolation, timeouts).
 - Middleware: panic recovery JSON `500` (partial-write, CORS, request ID), request IDs, implicit-200 logging, duplicate `WriteHeader`, `ResponseController` flush, CORS list parsing, structured log field allowlist (never keys/headers/query/body).
@@ -1000,7 +1196,8 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 
 - **Reviewer (independent):** Go `test`/`-race`/`-shuffle`/repeated stress/fuzz; 100/100 frontend shuffled seeds + 16/43 repeats; fresh clone clean `npm ci --offline` without `@types/node`; 23/23 live API probes; 15/15 real-browser E2E; own mixed-concurrency/ordering/500 probes; README/Makefile/deps/TS audit. **Sign-off: clean; no blockers/should-fix.**
 - **Lead:** full suites, race, shuffle, fuzz (~1.52M engine execs; handler ~68k execs in 5s), 80/80 local-browser E2E, 5/5 live rate-limit UI, Docker Compose build/run + 10/10 browser + API/image/log checks; fresh-clone verification.
-- **Honest scope:** real-browser, rate-limit, and Docker checks above were run as temporary verification scripts during review; the committed automated suites are Go tests/fuzz + Vitest/RTL. No CI workflow is included.
+- **Cloud Run deployment:** multi-platform `linux/amd64` builds; backend revision `calculator-backend-00005-z5q` and frontend `calculator-frontend-00001-rjd` serving 100%; health `/health` 200; valid/missing/wrong-key checks (200/401/401); calculate miss→hit; CORS preflight without key (204) for both exact frontend origins, actual CORS headers, disallowed-origin rejection (no CORS headers); 10/10 real-browser checks on the deployed frontend; deployed bundle contains backend URL and no key; image/secret/log/IAM isolation; failed arm64 revision and stale tag removed. Details in [Deployed on Google Cloud Run](#deployed-on-google-cloud-run).
+- **Honest scope:** real-browser, rate-limit, Docker, and Cloud Run checks above were run as temporary verification scripts/probes during review/deployment; the committed automated suites are Go tests/fuzz + Vitest/RTL. No CI/CD pipeline or committed E2E suite is included; the live Cloud Run deployment is manual.
 
 ---
 
@@ -1011,8 +1208,9 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 - **Go stdlib engine + Chi only; React/TS/Vite/Tailwind frontend.** Hand-written tokenizer/parser/evaluator avoids parser/eval libraries, keeps semantics explicit, and makes the grammar testable independently. Chi is the single backend dependency; React/ReactDOM are the only runtime frontend dependencies.
 - **Separate packages for separate concerns.** `calculator` (pure engine), `resultcache` (pure TTL cache), `auth`, `ratelimit`, `httpapi` (orchestration), `httpjson`, `config`, `cmd/server` (composition root). The engine knows nothing about HTTP/JSON/cache; the cache knows nothing about the engine/HTTP; auth and rate limiting are middleware.
 - **In-memory state only (no DB/Redis).** Rate-limit buckets and the result cache are process-local; simple, fast, and dependency-free for a demo/evaluation. Trade-off: state resets on restart and is not shared across instances.
-- **Docker:** multi-stage builds; static backend binary on Alpine running as non-root uid `10001`; nginx serves the static frontend; health checks and `depends_on: service_healthy`; runtime-injected key, build-time public API URL. No secrets in images; `.dockerignore` excludes `.env*`. Defaults 8080/3000; host-port overrides require updating `VITE_API_BASE_URL` and `CORS_ALLOWED_ORIGINS` together because CORS and the API URL are browser-facing.
-- **Frontend talks directly to the API (no nginx proxy).** Keeps the container simple and makes CORS/API-key handling explicit; production should instead use a server-side proxy/BFF for credentials (below).
+- **Docker:** multi-stage, multi-platform builds (`$BUILDPLATFORM` build stages, target-platform runtimes); static backend binary on Alpine running as non-root uid `10001`; nginx serves the static frontend on `$PORT`; `/health` health checks and `depends_on: service_healthy`; runtime-injected key, build-time public API URL. No secrets in images; `.dockerignore` excludes `.env*`. Defaults 8080/3000; host-port overrides require updating `VITE_API_BASE_URL` and `CORS_ALLOWED_ORIGINS` together because CORS and the API URL are browser-facing.
+- **Cloud Run deployment (live):** two independent public services (`calculator-frontend`, `calculator-backend`) in `europe-west1`; images are built locally for `linux/amd64` and pushed to Artifact Registry (no Cloud Build/CI pipeline); `CALCULATOR_API_KEY` is stored only in Secret Manager and injected into the backend at runtime via `secretKeyRef`; dedicated runtime service accounts with least privilege (`artifactregistry.reader`; backend additionally `secretmanager.secretAccessor`); exact-origin CORS for the two frontend Cloud Run URLs; `min-instances=0`, `max-instances=3`, 1 CPU / 256Mi / concurrency 80 / timeout 30s per service; no database, Redis, Kubernetes, or load balancer. The Go server reads Cloud Run's `PORT`; the frontend nginx template renders `$PORT`. `/health` is canonical because Cloud Run's edge intercepts exact `/healthz`. State (cache/rate limiter) stays instance-local, as required.
+- **Frontend talks directly to the API (no nginx proxy).** Keeps the container simple and makes CORS/API-key handling explicit; production should instead use a server-side proxy/BFF for credentials (below). In Cloud Run the frontend is public HTTPS/static and the backend is public HTTPS behind the application API key.
 
 ### API and engine semantics
 
@@ -1027,8 +1225,8 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 ### Authentication and security model
 
 - **Shared demo API key in `X-API-Key`; browser-held `sessionStorage`; verified via `/api/v1/ping` before storing; non-dismissible dialog; update/restore flow; calculation-`401` recovery.** The key is never read from env/bundle, never logged, never in URLs, and never exposed by a public endpoint. The non-dismissible dialog guarantees the app is not usable until a key is verified (and avoids an unauthenticated half-state).
-- **Assumption:** the frontend key is **visible to browser users** and this project is a demo/technical evaluation, not a production auth design. Production should use a server-side proxy/BFF or other secure credential management (see [API key authentication](#9-api-key-authentication) and [Security notes](#security-notes)). No user accounts, OAuth, TLS termination, or secret manager are included.
-- **No TLS/reverse proxy included.** The Go server binds all interfaces over plain HTTP; terminate TLS and add edge protections in production. No CSP/header hardening beyond nginx's basic headers.
+- **Assumption:** the frontend key is **visible to browser users** and this project is a demo/technical evaluation, not a production auth design. Production should use a server-side proxy/BFF or other secure credential management (see [API key authentication](#9-api-key-authentication) and [Security notes](#security-notes)). There are no user accounts, OAuth/OIDC, or server-side credential proxy; the live deployment uses Secret Manager for the API key and Cloud Run-managed HTTPS at the edge, but the shared key is still delivered to browser users.
+- **Transport:** Cloud Run provides managed HTTPS/TLS at the edge for the deployed URLs; local Go/Docker/Compose remains plain HTTP. No custom domain, Cloud Armor/WAF, or reverse proxy is configured; no CSP beyond nginx's basic security headers. The Go server binds all interfaces on `PORT` in every environment.
 - **Frontend validation is UX only.** Duplicate syntax logic is justified by immediate feedback and zero-request invalid input; the Go API remains the independent source of truth. Parity is verified with 256 frontend validator tests, backend tables, and differential runs during review.
 
 ### Testing and tooling
@@ -1036,16 +1234,16 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 - **Deterministic tests over sleeps:** injected fake clocks for limiter/cache TTL/cleanup; `httptest` for handlers; ephemeral loopback listeners with channel-synchronized signals/watchdogs for server lifecycle; `fetch` mocks for frontend; `Date.now` stubs for HTTP-date `Retry-After`; no real 5-minute waits or artificial sleeps.
 - **Fuzz + race + shuffle:** engine and calculate-handler fuzz targets, `-race`, shuffled seeds, mixed concurrent HTTP workload, 110 frontend shuffled runs, and global test isolation.
 - **No coverage-only abstractions:** direct in-package tests for the unexpected-`500` helper; defensive/OS-process paths intentionally uncovered; no production seams added solely for coverage; no frontend coverage provider/ESLint stack; `@types/node` removed after clean-install verification; `make test` includes typecheck.
-- **Review verification vs committed tests:** browser/Docker/rate-limit probes were performed with temporary scripts and are documented as evidence; committed automation is Go tests/fuzz + Vitest/RTL. No CI pipeline is configured.
-- **Makefile/env examples:** `make install`, `make dev-backend`, `make dev-frontend`, `make test`, `make test-backend-race`, `make test-backend-shuffle`, `make typecheck`, `make build`; env examples ship with empty key; root `.env.example` documents Compose defaults and coupling.
+- **Review/deployment verification vs committed tests:** browser/Docker/rate-limit/Cloud Run probes were performed with temporary scripts and are documented as evidence; committed automation is Go tests/fuzz + Vitest/RTL. No CI/CD pipeline is configured; the Cloud Run deployment was performed manually with `gcloud`/Docker.
+- **Makefile/env examples:** `make install`, `make dev-backend`, `make dev-frontend`, `make test`, `make test-backend-race`, `make test-backend-shuffle`, `make typecheck`, `make build`; env examples ship with empty key; root `.env.example` documents Compose defaults and coupling. Cloud Run config is documented in [Deployed on Google Cloud Run](#deployed-on-google-cloud-run) and [Required environment variables](#8-required-environment-variables); the API key is never in env examples, source, or scripts.
 
 ### Assumptions
 
-- Single-instance, single-host deployment for the demo (no shared rate/cache state, no load balancing, no distributed coordination).
+- The demo tolerates up to 3 Cloud Run instances (and one instance locally/Compose) with **instance-local** cache and rate-limit state; no shared state, load balancer, or distributed coordination is expected. Cold starts/restarts reset cache/limiter state; clients may see different cache-hit behavior per instance.
 - Expressions are stateless and deterministic; results depend only on the expression string and `float64` semantics; caching exact strings is valid.
 - Users run modern browsers with `fetch`, `AbortController`, `sessionStorage`, `inert`; JavaScript is required (no SSR).
-- Docker users have network access for base images/module downloads on first build and can expose ports 8080/3000 (or override all three coupled values). Browsers reach the API at the configured `VITE_API_BASE_URL` (localhost defaults).
-- Operators can generate a strong random key (`openssl rand -hex 24`), keep `.env` private, and use out-of-band key sharing. For production, the architecture assumes a TLS-terminating proxy/BFF/identity layer added in front.
+- Docker users have network access for base images/module downloads on first build and can expose ports 8080/3000 (or override all three coupled values). Browsers reach the API at the configured `VITE_API_BASE_URL` (localhost for Compose; the public Cloud Run backend URL for the deployment). Cloud Run images are built on the operator's machine with Docker for `linux/amd64` and pushed to Artifact Registry; `gcloud` is authenticated with project Owner/billing for deployment.
+- Operators can generate a strong random key (`openssl rand -hex 24`), keep it in Secret Manager (Cloud Run) or local `.env` (development), and share it out-of-band. For production, the architecture assumes a server-side credential proxy/BFF and identity layer added in front (Cloud Run already terminates TLS at the edge).
 - English-only UI, no persistence/history, no multi-tenant concerns, no offline mode.
 
 ---
@@ -1054,18 +1252,18 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 
 **Authentication / security (most important):**
 
-- **The frontend API key is exposed to browser users** (entered at runtime, readable in `sessionStorage`/devtools/network/page scripts). It is a shared demo credential, not production-grade auth. Production must use a **server-side proxy/BFF or another secure credential-management approach** with proper user auth (sessions/OAuth/OIDC/per-user tokens); no such proxy is included here.
-- No per-user accounts/roles, no key revocation API (rotation is by changing env + restarting/recreating the backend), no audit trail, no MFA, no rate limiting of failed API-key attempts (auth runs before the limiter, so wrong-key attempts return `401` without quota; protect credential guessing at the edge). No TLS/HTTPS; the server binds all interfaces over plain HTTP. No CSP beyond nginx security headers; no secret manager.
+- **The frontend API key is exposed to browser users** (entered at runtime, readable in `sessionStorage`/devtools/network/page scripts). It is a shared demo credential, not production-grade auth. Production must use a **server-side proxy/BFF or another secure credential-management approach** with proper user auth (sessions/OAuth/OIDC/per-user tokens); no such proxy is included here. The live Cloud Run frontend is public, and anyone who obtains the shared key can call the public backend within the rate limit.
+- No per-user accounts/roles, no per-user keys, no audit trail, no MFA, no rate limiting of failed API-key attempts (auth runs before the limiter, so wrong-key attempts return `401` without quota; protect credential guessing at the edge). No key-revocation API: rotation requires updating the key in `backend/.env`/root `.env` and restarting (local/Compose) or adding a Secret Manager version and rolling a new Cloud Run revision. No Cloud Armor/WAF, custom domain, or server-side credential proxy is configured. Local never/Compose speaks plain HTTP; Cloud Run provides managed HTTPS/TLS at the edge. No CSP beyond nginx security headers; no alerting/budget monitoring.
 - Browser `sessionStorage` is per-tab/session and can be copied by duplicating a tab or `window.open` with an opener; it is unavailable in some private/sandboxed contexts (the app then keeps the key in memory for the page only).
 
 **Rate limiting:**
 
-- Per-process, in-memory token bucket keyed by direct client IP only; no `X-Forwarded-For` trust, no distributed coordination, resets on restart, not shared across instances. Behind NAT or a reverse proxy, clients share the proxy's bucket; apply per-client limiting at the edge or adjust topology.
+- Per-process, in-memory token bucket keyed by direct client IP only; no `X-Forwarded-For` trust, no distributed coordination, resets on restart/cold start, not shared across instances. On Cloud Run, up to 3 instances can each hold a bucket, so an IP may effectively get up to ~3× the per-instance limit if requests spread across instances; no Redis/global limiter is used. Behind NAT or a reverse proxy, clients share the proxy's bucket; apply per-client limiting at the edge or adjust topology.
 - Opportunistic cleanup can retain idle buckets within the sweep window (bounded by active clients × window); no hard global cap. Burst size equals the interval quota. No per-route or per-user weighting; unauthenticated/failed-key traffic is not rate limited (see above). Edge/gateway protection is required for internet exposure.
 
 **Caching:**
 
-- Fixed 5-minute TTL (no env/config), no hard entry cap or LRU eviction, no single-flight (concurrent cold identical requests may all evaluate and report `cached:false`), no cross-process sharing/invalidation/versioning, no cache metrics; cleared on restart.
+- Fixed 5-minute TTL (no env/config), no hard entry cap or LRU eviction, no single-flight (concurrent cold identical requests may all evaluate and report `cached:false`), no cross-process sharing/invalidation/versioning, no cache metrics; cleared on restart/cold start. On Cloud Run the cache is per instance (up to 3), so hit/miss behavior can vary by instance; no Redis/shared cache by design.
 - Cleanup is lazy/opportunistic: no background goroutine; idle/all-hit workloads can retain expired entries until the next write, miss, or expired lookup. Memory is bounded by aggregate write volume over `TTL + sweep lag`; many IPs or a raised rate limit can retain more (~`rate × TTL` per IP), and per-IP limits do not cap aggregate memory.
 - Keys are exact strings (whitespace/case variants are separate entries); only successful results are stored; `cached` is exposed by the API but not displayed in the UI. A pre-seeded semantic-error entry would be served on a hit only by internal cache manipulation (handler never stores errors), which is out of scope.
 
@@ -1083,24 +1281,25 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 **Deployment / operations / testing:**
 
 - Compose is a single-host demo stack: plain HTTP, no TLS/reverse proxy, no image digest pinning or scanning in CI, no multi-instance coordination, no metrics/tracing, no persistent storage; all state resets on restart. `VITE_API_BASE_URL` is baked at frontend build time, so changing backend URL/port requires rebuilding; host-port overrides need matching `CORS_ALLOWED_ORIGINS` and rebuild. The Compose stack's default ports (`8080`/`3000`) may conflict with other services; override as documented.
+- **Cloud Run deployment is a manual demo deployment:** images are built locally for `linux/amd64` with Docker and pushed to Artifact Registry (`backend:v2`, `frontend:v1`; tags, not digest-pinned), then deployed with `gcloud`; there is no CI/CD, image scanning, custom domain, Cloud Armor/WAF, budget alert, or monitoring/tracing setup. Both services are public (`allUsers` `run.invoker`); the backend relies solely on the application API key on `/api/v1/*` and `/health` is public. Secrets are in Secret Manager; rotating the key requires a new secret version **and** a new backend revision (existing instances can briefly serve the prior revision during rollout). `min-instances=0` means cold starts (first request slower, cache/limiter empty); `max-instances=3` caps instances/aggregate memory and makes cache/rate-limit state instance-local. If the frontend/backend URLs change, rebuild the frontend with the new `VITE_API_BASE_URL` and update `CORS_ALLOWED_ORIGINS`; changing the backend URL also requires rebuilding the frontend. Cloud Run's edge intercepts exact `/healthz`, so use `/health`. The GCP project (`blissful-epoch-495813-j7`) and these resources (two services, Artifact Registry images, one secret, two runtime SAs) remain deployed and may incur minimal ongoing storage/request costs.
 - Building images requires network access for base images and Go/npm dependencies on first build. Docker verification used Docker CLI 27.2.0/engine 20.10.17 + Compose 2.10.2; newer Compose versions may format the required-variable error differently.
 - Test coverage gaps by design: defensive tokenizer branches, OS `main`/real-signal/external-close/10s-timeout edges, no frontend coverage percentage, fuzz seed corpora are limited (extended fuzzing optional), no load/soak testing. `cmd/server` coverage is 84.6%.
 
-**Suggested next steps:** replace the shared browser key with a server-side proxy/BFF + proper user auth; terminate TLS and add edge rate limiting/credential-guess protection; pin/scan container images and add CI (tests, race, fuzz smoke, image build/scan, browser E2E); optionally add configurable cache TTL/cap + metrics and an error boundary/fetch timeout; extend the expression language with matching backend/validator parity tests; add calculation history or shareable expressions only if product requirements call for them.
+**Suggested next steps:** replace the shared browser key with a server-side proxy/BFF + proper user auth (Cloud Run already provides TLS); add edge rate limiting/WAF (e.g. Cloud Armor) and budget/monitoring alerts; pin/scan container images and add CI/CD (tests, race, fuzz smoke, amd64 image build/scan, deploy, browser E2E); optionally add configurable cache TTL/cap + metrics and an error boundary/fetch timeout; extend the expression language with matching backend/validator parity tests; add calculation history or shareable expressions only if product requirements call for them.
 
 ---
 
 ## Security notes
 
-- **API key handling.** `CALCULATOR_API_KEY` is read at startup only; no default and no hardcoded key in source, Dockerfiles, Compose, or frontend bundle. Clients send it in `X-API-Key`; comparison is constant-time over SHA-256 digests; missing/invalid keys return the same `401`; key values are never logged (request logs record only method, path, status, bytes, duration, request ID, remote address). Keep env files out of version control and use a long random key anywhere the server is reachable.
-- **The frontend API key is browser-visible; no key is bundled.** The frontend never reads the key from env/build config; the user enters it in the dialog; it is verified with `/api/v1/ping` and kept in `sessionStorage` for the tab session, then sent as `X-API-Key` only to `ping`/`calculate`. Anyone with browser/devtools/script access can read it; it is not a protected secret or production-grade auth. The expected key never appears in public response bodies or response headers, CORS preflight headers, or logs, and no public endpoint exposes it. **A production deployment should not ship a shared key to browser users: use a server-side proxy/backend-for-frontend or another secure credential-management approach** (server-held credential, user sessions/OAuth/per-user tokens), with TLS and edge protections; the current shared-key flow is for demo/evaluation.
-- **Docker secrets.** `.env` files are git-ignored and excluded from build contexts (`.dockerignore`); the backend receives `CALCULATOR_API_KEY` at runtime only; the frontend build arg is only the public API URL; images, image config, bundle, and logs contain no key. The backend runs as non-root uid `10001`; nginx serves static files only. Avoid baking secrets into images or Compose defaults; use a secret manager/orchestrator secrets for real deployments.
+- **API key handling.** `CALCULATOR_API_KEY` is read at startup only; no default and no hardcoded key in source, Dockerfiles, Compose, deployment scripts, README, or frontend bundle. In the live Cloud Run deployment it lives only in Secret Manager (`calculator-api-key`) and is injected as a `secretKeyRef`; only the backend runtime service account has `secretmanager.secretAccessor`. Clients send it in `X-API-Key`; comparison is constant-time over SHA-256 digests; missing/invalid keys return the same `401`; key values are never logged (request logs record only method, path, status, bytes, duration, request ID, remote address). Keep env files out of version control and use a long random key anywhere the server is reachable. Retrieve the deployed key from Secret Manager out-of-band; never commit it.
+- **The frontend API key is browser-visible; no key is bundled.** The frontend never reads the key from env/build config; the user enters it in the dialog; it is verified with `/api/v1/ping` and kept in `sessionStorage` for the tab session, then sent as `X-API-Key` only to `ping`/`calculate`. Anyone with browser/devtools/script access can read it; it is not a protected secret or production-grade auth. The live Cloud Run frontend is public and the backend is publicly reachable behind the shared key, so anyone who obtains the key can call `/api/v1/*` within the rate limit. The expected key never appears in public response bodies or response headers, CORS preflight headers, or logs, and no public endpoint exposes it. **A production deployment should not ship a shared key to browser users: use a server-side proxy/backend-for-frontend or another secure credential-management approach** (server-held credential, user sessions/OAuth/per-user tokens), with edge protections; the current shared-key flow is for demo/evaluation.
+- **Docker/Cloud Run secrets.** `.env` files are git-ignored and excluded from build contexts (`.dockerignore`); Compose passes `CALCULATOR_API_KEY` to the backend at runtime only; Cloud Run injects it from Secret Manager only into the backend (`secretKeyRef`); the frontend build arg is only the public API URL; images, image config, frontend bundle, service spec, and logs contain no plaintext key. The backend runs as non-root uid `10001`; nginx serves static files only. The backend service account has only repo-reader + secret-accessor; the frontend service account has only repo-reader and no secrets. Avoid baking secrets into images or Compose defaults; keep production credentials server-side.
 - **Frontend validation is usability, not security.** The browser checks syntax only and never evaluates; the Go API validates/authenticates every request independently (malformed JSON, invalid syntax, invalid keys, oversized bodies, malicious direct requests are all rejected regardless of UI). Never rely on client-side validation for access control/correctness.
 - **Expression evaluation is not code execution.** Parsed by a small recursive-descent parser and evaluated over a float64 AST; no `eval`, shell, template expansion, or reflection. Request bodies are capped at 16 KiB and must be a single JSON object with a string `expression`; unknown fields/trailing data rejected.
-- **Cache data:** stores only the exact expression string and finite `float64` result — no keys, headers, client IPs, or logs. Every lookup still requires auth and consumes quota; syntax validation precedes the cache; errors are never stored; no public cache/introspection endpoint. Memory is per-process/shared across clients and bounded by aggregate write volume over TTL + sweep lag; no hard cap — add an edge limit/cap for high-cardinality workloads. Restart clears it; instances do not share it.
-- **Rate-limit scope/memory:** per direct client IP in process memory; no XFF trust; does not persist or coordinate across instances; idle cleanup is opportunistic (bounded sweep window). Invalid-key attempts bypass the limiter (auth runs first) — protect credential guessing with edge rate limiting/WAF. Cache hits are rate limited; valid verification consumes a token from the same bucket. NAT/proxy clients share a quota; apply per-client limits at the edge.
-- **Transport/deployment:** server binds all interfaces on `PORT` over plain HTTP; no separate bind-host setting, TLS, or reverse proxy included. On untrusted networks, firewall/front with TLS-terminating proxy and edge protections. CORS is an explicit allowlist of exact origins; avoid `*` outside local experimentation. Error responses expose only stable codes/messages/positions (no stack traces/internals); panic and unexpected-error details are logged server-side only.
-- **Docker/production hardening:** images are not digest-pinned, no image scanning/CSP hardening or secret manager is included; terminate TLS and use a hardened reverse proxy/auth layer before exposing the stack.
+- **Cache data:** stores only the exact expression string and finite `float64` result — no keys, headers, client IPs, or logs. Every lookup still requires auth and consumes quota; syntax validation precedes the cache; errors are never stored; no public cache/introspection endpoint. Memory is per-process/shared across clients and bounded by aggregate write volume over TTL + sweep lag; no hard cap — add an edge limit/cap for high-cardinality workloads. Cloud Run may run up to 3 instances, each with its own cache; restarts/cold starts clear it; instances do not share it.
+- **Rate-limit scope/memory:** per direct client IP in process memory; no XFF trust; does not persist or coordinate across instances (Cloud Run can run up to 3 instances, each with its own bucket, so aggregate per-IP allowance can be up to ~3× and resets on restarts/cold starts); idle cleanup is opportunistic (bounded sweep window). Invalid-key attempts bypass the limiter (auth runs first) — protect credential guessing with edge rate limiting/WAF. Cache hits are rate limited; valid verification consumes a token from the same bucket. NAT/proxy clients share a quota; apply per-client limits at the edge.
+- **Transport/deployment:** locally and in Docker Compose the Go server binds all interfaces on `PORT` over plain HTTP; the live Cloud Run services are exposed over Cloud Run-managed HTTPS/TLS, but there is no custom domain, WAF/Cloud Armor, or server-side credential proxy. The backend remains publicly reachable behind the app API key; `/health` and the static frontend are public. CORS is an explicit allowlist of the two exact frontend Cloud Run origins; no `*` in production. Error responses expose only stable codes/messages/positions (no stack traces/internals); panic and unexpected-error details are logged server-side only. Cloud Run's edge intercepts exact `/healthz`; health checks use `/health`.
+- **Hardening still recommended:** images are not digest-pinned or scanned, there is no CI/CD pipeline or budget/alerting/monitoring configuration, and failed-key attempts are not throttled (no WAF/Cloud Armor). The shared browser-held key is not production-grade auth; add a server-side proxy/BFF or secure credential management, user auth, edge throttling, TLS for any custom domain, pinned/scanned images, and observability before real production use.
 
 ---
 
@@ -1128,8 +1327,18 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 | Docker frontend loads but API calls fail / CORS errors | The browser requests `VITE_API_BASE_URL` directly; it must be reachable from the browser (not a container-internal name) and its origin must match `CORS_ALLOWED_ORIGINS`. If you changed ports/URL, rebuild the frontend (`docker compose build frontend`) and recreate the backend. Check `docker compose config`. |
 | `docker compose build` fails pulling base images / Go/npm dependencies | First builds need network access to Docker Hub, the Go module proxy, and npm. Retry, check Docker/network/proxy settings, and ensure required images (`golang:1.24-alpine`, `node:24-alpine`, `nginx:1.27-alpine`, `alpine:3.21`) can be pulled. |
 | Docker frontend returns `403` for static files | The frontend image normalizes static-file permissions (`chmod -R a+rX /usr/share/nginx/html`); if you customize the Dockerfile, preserve world-readable modes. Rebuild (`docker compose build frontend --no-cache`) if needed. |
-| `docker compose up` reports frontend not starting | The frontend waits for the backend to be healthy (`/healthz`). Check `docker compose logs backend` for config/key errors and `docker compose ps` for health. |
+| `docker compose up` reports frontend not starting | The frontend waits for the backend to be healthy (`/health`). Check `docker compose logs backend` for config/key errors and `docker compose ps` for health. |
 | Rate limit hit while testing | Wait for refill (`RATE_LIMIT_REQUESTS` per `RATE_LIMIT_INTERVAL`, default 60/min) or raise values and restart/recreate; remember cached hits also count. Behind a shared IP/proxy other clients consume the same bucket. |
 | `POST /api/v1/calculate` returns `400` | Read `error.code`/`error.message`: `invalid_expression` syntax; `division_by_zero`/`domain_error`/`numeric_overflow` evaluation; `invalid_request` JSON/field shape. |
 | `POST /api/v1/calculate` returns `415` or `413` | Send `Content-Type: application/json` (or omit it) and keep the body under 16 KiB. |
 | Container logs/stop/cleanup | `docker compose logs -f backend`; `docker compose down` removes containers/network (in-memory cache/rate state is lost; images remain until removed with `docker image rm calculator-backend calculator-frontend`). |
+| Cloud Run: `GET .../healthz` returns a Google 404 | Cloud Run's edge intercepts the exact `/healthz` path before the container. Use **`/health`** (`https://calculator-backend-175230600837.europe-west1.run.app/health` → `200 {"status":"ok"}`). `/healthz` remains a local/Compose alias. |
+| Cloud Run: deployed UI rejects the API key / returns 401 | Enter the key from Secret Manager (not the old local key): `gcloud secrets versions access latest --secret=calculator-api-key --project=blissful-epoch-495813-j7`. If you rotated the key, roll a backend revision so `secretKeyRef: latest` picks up the new version, then use **Update API key**. |
+| Cloud Run: browser reports a CORS error | The backend allows exactly the two frontend Cloud Run origins; make sure you open the deployed frontend URL (canonical or alias) and that it matches `CORS_ALLOWED_ORIGINS`. Update CORS with an env-vars YAML file and roll a backend revision; verify preflight without a key returns `204` with the origin. |
+| Cloud Run: frontend loads but API calls fail | The API URL was baked into the frontend at build time (`VITE_API_BASE_URL`); confirm the deployed bundle targets the current backend URL (`calculator-backend-175230600837`). If the backend URL changed, rebuild/push the frontend with the new build arg and redeploy. |
+| Cloud Run: backend revision fails to start with `exec format error` | The image was built for the wrong CPU architecture. Build with `docker build --platform linux/amd64 ...`; the Dockerfiles are multi-platform (`$BUILDPLATFORM` builds, target-platform runtimes). |
+| Cloud Run: backend fails startup with secret/config errors | Check `gcloud run services describe calculator-backend --region=europe-west1` for the `secretKeyRef` and that `calculator-backend-sa` still has `roles/secretmanager.secretAccessor` on `calculator-api-key`; confirm the secret version is enabled and `CALCULATOR_API_KEY` is non-empty. Use `gcloud logging read` for startup logs. |
+| Cloud Run: `gcloud run services update` fails with env var errors | `--update-env-vars` rejects commas in values (and comma-separated CORS origins need care); use `--env-vars-file=cors-env.yaml` with quoted YAML values. Keep the `--set-secrets` binding intact (the env-vars file only sets plain env vars). |
+| Cloud Run: first request slow / cache or 429 behavior varies | Expected: services scale to zero (`min-instances=0`) and each of up to 3 instances has its own in-memory cache/rate limiter. Cold starts clear them; a request may land on another instance (cache miss or fresh bucket). Raise `--min-instances`/`--max-instances` only if cost tradeoff is acceptable; no Redis is used. |
+| Cloud Run: how to inspect/rotate/clean up | `gcloud run services list --region=europe-west1`, `gcloud run revisions list --service=calculator-backend --region=europe-west1`, `gcloud run services logs read calculator-backend --region=europe-west1`, `gcloud secrets versions list calculator-api-key`. To stop everything: delete the two services, then remove the Secret Manager secret, Artifact Registry images/repo, and runtime service accounts. |
+| Cloud Run: wrong key / 401 on browser request | Confirm the API key in the UI matches the latest Secret Manager version and that the backend revision uses `calculator-api-key:latest`; after rotation, old keys return `401` and the UI clears the rejected session key. |
