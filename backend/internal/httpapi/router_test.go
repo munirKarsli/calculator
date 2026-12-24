@@ -11,6 +11,33 @@ import (
 	"github.com/munirkarsli/calculator/backend/internal/ratelimit"
 )
 
+// TestHealthCanonicalPath pins the public canonical health endpoint used by
+// Docker/Cloud Run checks, while /healthz remains a local alias.
+func TestHealthCanonicalPath(t *testing.T) {
+	env := newTestEnv(t, 1, time.Minute)
+
+	for _, path := range []string{"/health", "/healthz"} {
+		t.Run(path, func(t *testing.T) {
+			rec := doRequest(env.handler, http.MethodGet, path, map[string]string{
+				"X-API-Key": "wrong-key",
+				"Origin":    testOrigins[0],
+			})
+			wantJSONBody(t, rec, `{"status":"ok"}`)
+			if got := rec.Header().Get(ratelimit.LimitHeader); got != "" {
+				t.Errorf("%s %s = %q, want empty (public, not rate limited)", path, ratelimit.LimitHeader, got)
+			}
+			assertCORSAllowed(t, rec, testOrigins[0])
+		})
+	}
+
+	// Only GET is registered for health endpoints; 405 advertises Allow.
+	rec := doRequest(env.handler, http.MethodPost, "/health", nil)
+	decodeError(t, rec, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+	if got := rec.Header().Get("Allow"); got != "GET" {
+		t.Errorf("POST /health Allow = %q, want GET", got)
+	}
+}
+
 func TestHealthz(t *testing.T) {
 	env := newTestEnv(t, 10, time.Minute)
 

@@ -73,6 +73,11 @@ func NewRouter(opts Options) http.Handler {
 	allowedMethods := make(map[string]string)
 	r.MethodNotAllowed(methodNotAllowedHandler(allowedMethods))
 
+	// /health is the canonical public liveness endpoint (and what Docker and
+	// Cloud Run checks use). /healthz is kept as a local/legacy alias, but
+	// Google's Cloud Run front end intercepts the exact /healthz path before it
+	// reaches the container, so deployments must use /health externally.
+	r.Get("/health", handleHealth)
 	r.Get("/healthz", handleHealth)
 
 	r.Route("/api/v1", func(r chi.Router) {
