@@ -1,6 +1,15 @@
 # Build stage: compile a static Go binary. The repository has only one
 # dependency (chi), fetched from go.sum during the build; no source is run here.
-FROM golang:1.24-alpine AS build
+#
+# The build stage runs on the build host's native platform ($BUILDPLATFORM) and
+# cross-compiles for the target platform (TARGETOS/TARGETARCH) so the same
+# Dockerfile produces working linux/amd64 images for Cloud Run from an Apple
+# Silicon machine, as well as native images for local Docker Compose. The
+# runtime stage below is pulled for the target platform.
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS build
+
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /src
 
@@ -9,7 +18,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
 
 # Runtime stage: a small Alpine image with a non-root user and no build tools.
 # Configuration (including CALCULATOR_API_KEY) is injected at runtime by Docker

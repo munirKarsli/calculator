@@ -1,7 +1,12 @@
 # Build stage: install locked dependencies and produce the static Vite bundle.
 # VITE_API_BASE_URL is baked in at build time; it is a public URL, never a
 # secret. Runtime secrets (the user-entered API key) are not part of the image.
-FROM node:24-alpine AS build
+#
+# Node runs on the build host's native platform ($BUILDPLATFORM) because the
+# output is platform-independent static files; the nginx runtime image is
+# pulled for the target platform (e.g. linux/amd64 for Cloud Run from an Apple
+# Silicon host).
+FROM --platform=$BUILDPLATFORM node:24-alpine AS build
 
 WORKDIR /app
 
