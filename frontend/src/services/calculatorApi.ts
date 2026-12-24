@@ -1,30 +1,33 @@
 /**
- * Typed client for the Calculator API.
+ * Transport layer for the calculator API: POST /api/v1/calculate.
  *
- * Environment variables are read lazily on each request so tests can stub
- * them after this module is imported and so a Vite restart picks up changes.
- * The API key is only ever attached to protected requests; it is never
- * included in error messages or surfaced to the UI.
+ * This module is the only place that talks to the backend. It reads the base
+ * URL and the API key lazily on every call, sends the expression as JSON, and
+ * normalises every failure into a typed `ApiError`.
+ *
+ * The API key is compiled into the browser bundle (Vite exposes `VITE_*`
+ * variables to client code), so it is a demo credential, not a secret. It is
+ * still never echoed into error messages.
  */
 
 const DEFAULT_BASE_URL = 'http://localhost:8080'
-const HEALTH_PATH = '/healthz'
-const PING_PATH = '/api/v1/ping'
+const CALCULATE_PATH = '/api/v1/calculate'
 
-export interface HealthResponse {
-  status: string
+export interface CalculateRequest {
+  expression: string
 }
 
-export interface PingResponse {
-  message: string
+export interface CalculateResponse {
+  expression: string
+  result: number
 }
 
-export interface RequestOptions {
-  /** Optional abort signal so callers can cancel in-flight checks. */
+export interface CalculateOptions {
+  /** Optional abort signal so callers can cancel in-flight requests. */
   signal?: AbortSignal
 }
 
-interface ApiErrorInit {
+export interface ApiErrorInit {
   status: number
   code: string
   message: string
@@ -32,8 +35,8 @@ interface ApiErrorInit {
 }
 
 /**
- * Error raised for any failed API call. `status` is the HTTP status code, or
- * `0` when no response was received (network failure, missing API key).
+ * Error raised for any failed calculator request. `status` is the HTTP status
+ * code, or `0` when no response was received (network failure, missing key).
  */
 export class ApiError extends Error {
   readonly status: number
@@ -49,38 +52,51 @@ export class ApiError extends Error {
   }
 }
 
-/** Base URL for the API, read lazily from the environment. */
+/** Base URL for the API, read lazily from the environment and trimmed. */
 export function getApiBaseUrl(): string {
   const configured = (import.meta.env.VITE_API_BASE_URL ?? '').trim()
   const base = configured || DEFAULT_BASE_URL
   return base.replace(/\/+$/, '') || DEFAULT_BASE_URL
 }
 
-/** Whether an API key is configured. The key itself is never exposed. */
-export function isApiKeyConfigured(): boolean {
-  return readApiKey().length > 0
+function readCalculatorApiKey(): string {
+  return (import.meta.env.VITE_CALCULATOR_API_KEY ?? '').trim()
 }
 
-function readApiKey(): string {
-  return (import.meta.env.VITE_API_KEY ?? '').trim()
-}
+/**
+ * Sends an expression to `POST /api/v1/calculate` and returns the API's echoed
+ * expression and numeric result. No arithmetic is performed here or anywhere
+ * else in the frontend.
+ */
+export async function calculateExpression(
+  expression: string,
+  options: CalculateOptions = {},
+): Promise<CalculateResponse> {
+  const baseUrl = getApiBaseUrl()
+  const apiKey = readCalculatorApiKey()
 
-type ResponseParser<T> = (payload: unknown) => T | null
+  if (!apiKey) {
+    throw new ApiError({
+      status: 0,
+      code: 'missing_api_key',
+      message:
+        'No calculator API key is configured. Copy frontend/.env.example to frontend/.env, set VITE_CALCULATOR_API_KEY, then restart the Vite dev server.',
+    })
+  }
 
-interface RequestConfig {
-  headers?: Record<string, string>
-  signal?: AbortSignal
-}
-
-async function request<T>(path: string, config: RequestConfig, parse: ResponseParser<T>): Promise<T> {
-  const url = `${getApiBaseUrl()}${path}`
+  const requestBody: CalculateRequest = { expression }
 
   let response: Response
   try {
-    response = await fetch(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json', ...config.headers },
-      signal: config.signal,
+    response = await fetch(`${baseUrl}${CALCULATE_PATH}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-API-Key': apiKey,
+      },
+      body: JSON.stringify(requestBody),
+      signal: options.signal,
     })
   } catch (error) {
     if (isAbortError(error)) {
@@ -89,7 +105,7 @@ async function request<T>(path: string, config: RequestConfig, parse: ResponsePa
     throw new ApiError({
       status: 0,
       code: 'network_error',
-      message: `Could not reach the API at ${getApiBaseUrl()}. Make sure the backend is running, then try again.`,
+      message: `Could not reach the API at ${baseUrl}.`,
     })
   }
 
@@ -98,62 +114,23 @@ async function request<T>(path: string, config: RequestConfig, parse: ResponsePa
   }
 
   const payload = await readJson(response)
-  const parsed = parse(payload)
-  if (parsed === null) {
+  const parsed = parseCalculateResponse(payload)
+  if (!parsed) {
     throw new ApiError({
       status: response.status,
       code: 'invalid_response',
       message: 'The API returned a response that the app could not read.',
     })
   }
+
   return parsed
-}
-
-/** Public health endpoint. Deliberately sends no API key. */
-export function getHealth(options: RequestOptions = {}): Promise<HealthResponse> {
-  return request(
-    HEALTH_PATH,
-    { signal: options.signal },
-    (payload): HealthResponse | null => {
-      if (!isRecord(payload) || typeof payload.status !== 'string') {
-        return null
-      }
-      return { status: payload.status }
-    },
-  )
-}
-
-/**
- * Protected ping endpoint. Sends the configured key as `X-API-Key`.
- * Short-circuits before any network call when no key is configured.
- */
-export async function getPing(options: RequestOptions = {}): Promise<PingResponse> {
-  const apiKey = readApiKey()
-  if (!apiKey) {
-    throw new ApiError({
-      status: 0,
-      code: 'missing_api_key',
-      message:
-        'No API key is configured. Copy frontend/.env.example to frontend/.env, set VITE_API_KEY, then restart the Vite dev server.',
-    })
-  }
-
-  return request(
-    PING_PATH,
-    { headers: { 'X-API-Key': apiKey }, signal: options.signal },
-    (payload): PingResponse | null => {
-      if (!isRecord(payload) || typeof payload.message !== 'string') {
-        return null
-      }
-      return { message: payload.message }
-    },
-  )
 }
 
 async function toHttpError(response: Response): Promise<ApiError> {
   const payload = await readJson(response)
   const envelope = extractErrorEnvelope(payload)
-  const retryAfterSeconds = response.status === 429 ? readRetryAfter(response.headers.get('Retry-After')) : undefined
+  const retryAfterSeconds =
+    response.status === 429 ? readRetryAfter(response.headers.get('Retry-After')) : undefined
 
   if (envelope) {
     return new ApiError({
@@ -199,6 +176,17 @@ function extractErrorEnvelope(payload: unknown): { code: string; message: string
     code: trimmedCode,
     message: trimmedMessage || `The API reported "${trimmedCode}".`,
   }
+}
+
+function parseCalculateResponse(payload: unknown): CalculateResponse | null {
+  if (!isRecord(payload)) {
+    return null
+  }
+  const { expression, result } = payload
+  if (typeof expression !== 'string' || typeof result !== 'number' || !Number.isFinite(result)) {
+    return null
+  }
+  return { expression, result }
 }
 
 function readRetryAfter(header: string | null): number | undefined {

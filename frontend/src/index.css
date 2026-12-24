@@ -3,7 +3,6 @@
 @theme {
   --color-canvas: #05080d;
   --color-panel: #0a1018;
-  --color-panel-soft: #0e1521;
 }
 
 @layer base {

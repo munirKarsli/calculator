@@ -2,7 +2,7 @@
 
 A full-stack expression calculator built as a technical assignment: a React + TypeScript + Vite + Tailwind CSS frontend and a Go + Chi REST API with a hand-written expression engine, API-key authentication, and per-client-IP token-bucket rate limiting.
 
-> **Milestone 2 — Backend calculator engine.** The Go backend evaluates complete mathematical expressions through `POST /api/v1/calculate`: nested parentheses, operator precedence and associativity, unary minus, decimals, percentages, `sqrt`, exponentiation, and explicit errors for invalid input, division by zero, domain errors, and overflow. All calculator endpoints require an API key (`CALCULATOR_API_KEY`, sent as `X-API-Key`) and are rate limited per client IP (default: 60 requests per minute). The React frontend is still the Milestone 1 foundation/status page; the calculator UI and keypad are the next milestone.
+> **Milestone 3 — Full-stack calculator.** The Go backend evaluates complete mathematical expressions through `POST /api/v1/calculate`: nested parentheses, operator precedence and associativity, unary minus, decimals, percentages, `sqrt`, exponentiation, and explicit errors for invalid input, division by zero, domain errors, and overflow. All calculator endpoints require an API key (`CALCULATOR_API_KEY`, sent as `X-API-Key`) and are rate limited per client IP (default: 60 requests per minute). The React frontend provides a responsive expression calculator with a keypad, sample expressions, loading states, and friendly validation/API errors; it sends every expression to the backend and never evaluates math in the browser.
 
 ## Stack
 
@@ -36,11 +36,12 @@ calculator/
 │   └── go.sum
 ├── frontend/
 │   ├── src/
-│   │   ├── components/       # presentational UI
-│   │   ├── hooks/            # useBackendStatus connectivity checks
-│   │   ├── lib/              # typed REST API client (health + ping)
+│   │   ├── components/       # Calculator, ExpressionInput, Keypad/KeyButton, ResultDisplay, examples, help, icons
+│   │   ├── hooks/            # useCalculation: request lifecycle, abort/stale handling
+│   │   ├── lib/              # error → UI mapping, example expressions
+│   │   ├── services/         # calculatorApi: POST /api/v1/calculate transport
 │   │   ├── test/             # Vitest setup
-│   │   ├── App.tsx           # foundation status page (calculator UI pending)
+│   │   ├── App.tsx           # calculator page shell
 │   │   ├── App.test.tsx
 │   │   ├── main.tsx
 │   │   └── index.css         # Tailwind entry
@@ -88,7 +89,9 @@ make dev-backend
 make dev-frontend
 ```
 
-Open <http://localhost:5173>. The page runs two live checks against the API: public health (`GET /healthz`) and an authenticated ping (`GET /api/v1/ping` via `X-API-Key`). Both should turn green. The expression API is ready now — try it with the `curl` examples under [Calculate an expression](#calculate-an-expression); the calculator UI arrives in the next milestone.
+Open <http://localhost:5173>. Type an expression (for example `(5 + 3) * 2`) or click one of the example chips; the page sends it to `POST /api/v1/calculate` and displays the result. Both servers must be running, and `VITE_CALCULATOR_API_KEY` in `frontend/.env` must match `CALCULATOR_API_KEY` in `backend/.env`. The frontend never evaluates expressions itself — every result comes from the Go API.
+
+> **Demo credential:** `VITE_CALCULATOR_API_KEY` is compiled into the browser bundle and is visible to anyone using the app. It is a demonstration credential for this assignment, not a production secret. See [Security notes](#security-notes).
 
 ### Without make
 
@@ -122,7 +125,7 @@ cd frontend && npm run build
 ```
 
 - **Backend binary:** `backend/bin/server` (git-ignored). Export the values from `backend/.env` before running it, or use `make dev-backend` for local development.
-- **Frontend bundle:** `frontend/dist` (git-ignored). Vite inlines `VITE_*` values at build time, so set `VITE_API_BASE_URL` and `VITE_API_KEY` before `npm run build` when targeting a different API origin. Serve the bundle from any static host and add that host's origin to `CORS_ALLOWED_ORIGINS`.
+- **Frontend bundle:** `frontend/dist` (git-ignored). Vite inlines `VITE_*` values at build time, so set `VITE_API_BASE_URL` and `VITE_CALCULATOR_API_KEY` before `npm run build` when targeting a different API origin. Serve the bundle from any static host and add that host's origin to `CORS_ALLOWED_ORIGINS`.
 - To preview the built bundle locally, run `cd frontend && npm run preview` (serves at `http://localhost:4173`) and add `http://localhost:4173` to `CORS_ALLOWED_ORIGINS` first.
 
 ## Configuration
@@ -137,20 +140,20 @@ cd frontend && npm run build
 | `RATE_LIMIT_INTERVAL` | `1m` | Refill interval as a Go duration (`1m`, `60s`, `500ms`, …; must be positive). The bucket refills `RATE_LIMIT_REQUESTS` tokens over this interval, so the default is 60 requests per minute (1 token/sec). |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated exact browser origins allowed to call the API. `*` allows any origin (local experimentation only). |
 
-The backend reads only these names; the older `API_KEY`, `RATE_LIMIT_RPS`, and `RATE_LIMIT_BURST` variables are not read, so update an existing `backend/.env` if you are upgrading from an earlier revision.
+The backend reads only these names; the older `API_KEY`, `RATE_LIMIT_RPS`, and `RATE_LIMIT_BURST` variables are not read, so update an existing `backend/.env` if you are upgrading from an earlier revision. The frontend's API-key variable was likewise renamed from `VITE_API_KEY` to `VITE_CALCULATOR_API_KEY`; update any existing `frontend/.env`.
 
 ### Frontend (`frontend/.env`)
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `http://localhost:8080` | Base URL of the Go API. Trailing slashes are trimmed. |
-| `VITE_API_KEY` | empty | Sent as `X-API-Key` on protected requests (`/api/v1/ping`, and any future calculator UI call). Must match the backend's `CALCULATOR_API_KEY` for the authenticated check to pass. |
+| `VITE_CALCULATOR_API_KEY` | empty | Demo API credential sent as `X-API-Key` on `POST /api/v1/calculate`. Must match the backend's `CALCULATOR_API_KEY` (the frontend check reports "API key rejected" on 401). If empty, submitting an expression shows setup guidance and makes no request. |
 
-Vite only exposes variables prefixed with `VITE_` to the browser. **A `VITE_` API key is embedded in the client bundle and is not a secret** — see [Security notes](#security-notes).
+Vite only exposes variables prefixed with `VITE_` to the browser. **`VITE_CALCULATOR_API_KEY` is compiled into the client bundle and is visible to anyone using the browser — it is a demonstration credential, not a protected secret.** Vite environment variables do not protect client-side values; see [Security notes](#security-notes).
 
 ## API reference
 
-Base URL: `http://localhost:8080`. All responses that carry a body are JSON; CORS preflight responses are `204` with an empty body.
+Base URL: `http://localhost:8080`. All responses that carry a body are JSON; allowed-origin CORS preflight responses are `204` with an empty body.
 
 | Method | Path | Auth | Rate limited | Success response |
 | --- | --- | --- | --- | --- |
@@ -310,7 +313,7 @@ In-memory token bucket **per client IP**:
 - When the bucket is empty the API returns `429 Too Many Requests` with a `Retry-After` header (integer seconds, minimum 1) and code `rate_limit_exceeded`.
 - All calculator routes share the same bucket per client IP, so `GET /api/v1/ping` and `POST /api/v1/calculate` draw from one quota for that IP. Different client IPs have independent buckets.
 - **Cleanup:** a bucket that has been idle for at least one full `RATE_LIMIT_INTERVAL` has refilled completely and is indistinguishable from a new client, so idle entries are removed. Sweeps run opportunistically inside `Allow` at most once per `min(interval, 1m)`, under the same mutex as token updates; memory stays bounded by recently active clients.
-- State is in memory and per process: it resets when the server restarts and is not shared across instances (no Redis, by design). `/healthz` is exempt, as are CORS preflight requests (answered before auth and rate limiting).
+- State is in memory and per process: it resets when the server restarts and is not shared across instances (no Redis, by design). `/healthz` is exempt, as are CORS preflight requests from allowed origins (answered before auth and rate limiting).
 - On `/api/v1/*`, authentication runs before rate limiting. Invalid or missing keys are rejected with `401`, carry no rate-limit headers, and do not consume bucket tokens. Rate limiting runs before request validation, so an exhausted bucket returns `429` even for a malformed calculation request with a valid key.
 
 Exhausting the default bucket (60 requests/minute/ip):
@@ -415,18 +418,26 @@ Panics are recovered and returned as the standard JSON `500` envelope; stack tra
 3. **Evaluate** — walk the AST with `float64`. Division by zero → `division_by_zero`; negative sqrt / non-real power → `domain_error`; `±Inf` → `numeric_overflow`; `NaN` is never returned. `0 ^ 0` is `1`; negative bases require integer exponents.
 4. **Respond** — the handler echoes the original expression and returns `{"expression": ..., "result": ...}` as JSON, or maps a typed engine error to the standard error envelope with `400`. No HTTP or JSON types exist inside the engine.
 
-There is no use of `eval`, a third-party expression parser, JavaScript, or string-based arithmetic shortcuts anywhere in the codebase.
+In the backend evaluation path there is no use of `eval`, a third-party expression parser, or string-based arithmetic shortcuts. The frontend performs no expression evaluation either — it sends the expression string to the API and renders the returned number.
 
 ### Frontend structure
 
-- **`src/lib/api.ts`** — typed REST client (`getHealth`, `getPing`), `ApiError` with status/code/message, and safe handling of non-JSON/network/missing-key failures. The health check sends no API key; ping sends `X-API-Key`. (A `calculate` client call and calculator UI are the next milestone.)
-- **`src/hooks/useBackendStatus.ts`** — runs both connectivity checks on mount, exposes checking/ok/error states with friendly messages (401, 429, unreachable, missing key), and a `refresh()` for the Recheck button. Stale responses after unmount or a newer check are ignored.
-- **`src/components/`** — presentational pieces for the foundation page.
-- **`src/App.tsx`** — the Milestone 1 status landing page; the calculator UI is not wired up yet.
+- **`src/services/calculatorApi.ts`** — the only network layer: `calculateExpression(expression, { signal })` posts `{"expression":"..."}` to `${VITE_API_BASE_URL}/api/v1/calculate` with `Content-Type: application/json`, `Accept: application/json`, and `X-API-Key: VITE_CALCULATOR_API_KEY`. It reads env lazily, trims the base URL (default `http://localhost:8080`), short-circuits with `missing_api_key` when the key is empty, parses `Retry-After` on 429, and maps HTTP/network/payload failures to `ApiError { status, code, message, retryAfterSeconds? }`. It performs no arithmetic and never puts the key into an error message.
+- **`src/lib/errors.ts`** — maps `ApiError` (and the client-side empty-expression check) to display-ready `{ tone, title, message, hint?, code?, status? }`: 400 engine codes keep the backend message/position with a friendly title and hint; 401 explains the env mismatch; 429 shows the retry delay; 500, 404/405, 413/415, invalid responses, network failures, and missing-key configuration get specific guidance.
+- **`src/hooks/useCalculation.ts`** — idle → loading → success | error state machine. It aborts any in-flight request when a new submit/reset occurs or the component unmounts and ignores stale responses; empty/whitespace expressions are rejected client-side without a request.
+- **`src/components/`** — reusable, typed components:
+  - `Calculator` — expression state, caret-aware keypad insertion, selection-aware backspace, clear, and submit. The only string manipulation is slicing tokens; no math is evaluated.
+  - `ExpressionInput` — auto-growing textarea; free typing (parentheses, operators, decimals, spaces); Enter and `=` submit instead of inserting a newline.
+  - `Keypad` / `KeyButton` — digits `0–9`, `.`, `(`, `)`, `sqrt(`, `%`, `^`, `*`, `/`, `+`, `-`, backspace, Clear, and `=`. Pointer clicks keep focus/caret in the input; keyboard users can Tab to any key.
+  - `ResultDisplay` — idle hint, loading spinner, prominent API result with the echoed expression, or a `role="alert"` error with title, backend message, hint, and HTTP/code chips; `aria-live="polite"` / `aria-busy`.
+  - `ExampleExpressions` — the five required one-click demos; each fills the input and submits through the API.
+  - `CalculatorHelp` — compact syntax guide and limitations; `Kbd` — key hints; `Icons` — inline SVG icons (including the product mark).
+- **`src/App.tsx`** — responsive page shell: brand header, expression-focused hero, calculator workspace, examples/help rail, and a footer stating that `VITE_CALCULATOR_API_KEY` ships in the browser bundle and is not a secret.
+- **`src/lib/examples.ts`** — the five example expressions as pure data; no results are stored or precomputed.
 
-React StrictMode intentionally double-invokes mount effects in development, so the browser may issue two pairs of connectivity checks on first load (the first pair is aborted by the hook). Production builds issue one pair.
+**No client-side math.** There is no expression parser, `eval`, `new Function`, arithmetic evaluator, or precomputed result in the frontend. Every displayed result comes from the Go API; a UI test returns a deliberately different mocked value for `(5 + 3) * 2` to prove the screen renders the API response rather than computing locally.
 
-The next frontend milestone adds a typed `calculate` call to `src/lib/api.ts`, a calculator form/keypad with keyboard support, loading/error states mapped from the error codes above, and an updated status page/roadmap. The backend needs no changes for that.
+The API key is bundled into the browser build by design for this demo; see [Security notes](#security-notes). React StrictMode double-invokes effects in development, but requests are driven by explicit submits (not mount effects), so no duplicate API calls occur.
 
 ## Testing
 
@@ -454,32 +465,34 @@ What is covered:
   - Router/handlers: health, ping, `401`, `429`, CORS preflight/allowed/disallowed origins, `404`, `405` with `Allow`, and `Access-Control-Expose-Headers` on allowed responses; per-IP quota shared across ping/calculate; `/healthz` exempt while a client IP is exhausted.
   - Calculate endpoint: example response and echo (including decoded JSON escapes), expression table (nested/precedence/associativity/sqrt/percent/decimals/whitespace), auth, shared per-IP quota, CORS on success and error responses (including `400`, `413`, and `415`), malformed/missing/null/empty requests, unknown fields, trailing data, JSON field matching (case-insensitive/repeated keys), content types (`415`), 16 KiB body limit (`413`) including malformed oversized and unknown-length bodies plus the exact 16,384-byte boundary, deep nesting (2,000 parentheses/unary minuses, 200 sqrt), expression error mapping (syntax/domain/div-zero/overflow), `405` with `Allow: POST`, extension-method (`BREW`) behavior, and no negative-zero output.
   - Middleware: panic recovery as JSON `500` (including CORS headers when the origin is allowed), request IDs, and structured request logging that never records API keys.
-- **Frontend (Vitest + React Testing Library)**
-  - API client: URLs, `X-API-Key` only on protected calls, error-envelope mapping, non-JSON/network/missing-key handling.
-  - Status page: successful health + auth checks, rejected key, rate limiting, network errors, missing key guidance, and Recheck refetching.
+- **Frontend (Vitest + React Testing Library; 66 tests, mocked `fetch`)**
+  - API service: POST URL/method/headers (`X-API-Key`, JSON content type/Accept), lazy env reads (trimmed base URL, default base, `VITE_CALCULATOR_API_KEY`), missing-key short-circuit (no request), 200 echo/result, 400 engine errors, 401, 429 (Retry-After seconds and HTTP-date), 500, non-JSON/invalid-payload fallbacks, network failures, aborts, and no key leakage in error messages.
+  - Error mapping: every backend/transport failure becomes a meaningful title/message/hint/status/code, including the client-side empty-expression nudge.
+  - Calculator UI: landmarks/labels, all 23 keypad keys and 5 examples, free typing with parentheses/decimals/whitespace, Enter and `=` submission, API result vs. local-math proof, loading state and disabled duplicate submit, every keypad token, caret insertion, selection-aware backspace, Clear, editing resets stale result/error, example clicks, 400/401/429/500/network/missing-key states, no API call on empty submit, and abort/stale-response handling on unmount/overlap.
   - Tests mock `fetch`; no real network or backend is required.
 
 ## Scope and next steps
 
 Implemented:
 
-- Foundation: repository tooling, layered Go API (API-key auth via `CALCULATOR_API_KEY`, per-client-IP token-bucket rate limiting with idle cleanup, CORS, logging, recovery, graceful shutdown), React + TypeScript + Vite + Tailwind status page, and test setup for both apps.
+- Foundation: repository tooling, layered Go API (API-key auth via `CALCULATOR_API_KEY`, per-client-IP token-bucket rate limiting with idle cleanup, CORS, logging, recovery, graceful shutdown), and test setup for both apps.
 - Backend expression engine: hand-written tokenizer, recursive-descent parser, AST evaluator, and typed errors with `float64` semantics.
 - `POST /api/v1/calculate` with JSON validation, body limit, content-type handling, consistent error envelopes/status codes, and comprehensive handler test coverage (including malformed/oversized bodies, extension methods, deep nesting, and CORS on errors).
+- **Frontend calculator:** responsive React + TypeScript + Vite + Tailwind expression calculator with free-typing input, a full keypad (including parentheses, `sqrt(`, `%`, `^`), five one-click examples, API-only results with echoed expression, loading state, and meaningful 400/401/429/500/network/missing-key errors. A dedicated `services/calculatorApi.ts` layer reads `VITE_CALCULATOR_API_KEY` and `VITE_API_BASE_URL`; the keys are treated as a browser-visible demo credential in the UI and docs.
 - README, Makefile, env examples, and API documentation.
 
 **Not implemented yet (intentionally):**
 
-- Frontend calculator UI and keypad, expression input/history, keyboard support, result formatting/precision controls, and a `calculate` method in the frontend API client. The running page still shows the Milestone 1 foundation/status view.
+- Calculation history (persisted or session list), shareable expression links, result precision/rounding controls, additional functions/constants, and offline mode. Every displayed result comes from the Go API.
 - Other functions/constants, factorials, modulo, implicit multiplication, unary plus, scientific notation, and arbitrary-precision arithmetic (see [Expression language](#expression-language)).
 - Persistence, user accounts, and multi-instance rate-limit storage (explicitly out of scope: no database, no external auth, no Redis).
 
-Suggested next milestone: wire the frontend to `POST /api/v1/calculate` (typed client call, calculator form/keypad, keyboard support, loading/error states for each error code), then refresh the landing page/roadmap to reflect the live calculator.
+Suggested next steps: add optional calculation history and richer error-position highlighting in the input, extend the expression language (e.g., more functions) with matching backend tests, or harden deployment (backend-for-frontend for the key, TLS, edge rate limiting).
 
 ## Security notes
 
 - **API key handling.** The expected key is read at startup from `CALCULATOR_API_KEY` only; it has no default and is never hardcoded in the source. The server refuses to start if it is missing or blank. Clients send it in `X-API-Key`; comparison is constant-time over SHA-256 digests, missing and invalid keys return the same `401`, and key values are never written to logs (request logs record only method, path, status, timing, request ID, and remote address). Keep `backend/.env` out of version control and use a long random key anywhere the server is reachable by others.
-- **The frontend API key is not secret.** `VITE_API_KEY` (which must match `CALCULATOR_API_KEY`) is compiled into the browser bundle, so anyone can read it. This is acceptable for a local technical assignment/demo but not for production; a real deployment would keep the key server-side behind a backend-for-frontend or reverse proxy, or use per-user sessions instead of a shared key.
+- **The frontend API key is visible to anyone using the browser.** `VITE_CALCULATOR_API_KEY` (which must match `CALCULATOR_API_KEY`) is compiled into the browser bundle and can also be read from the browser's developer tools/network requests. Treat it as a **demonstration credential for this assignment, not a production secret**: Vite environment variables do not protect client-side values, and nothing in the frontend can hide the key. This is acceptable for a local technical assignment/demo; a real deployment would keep the shared key server-side behind a backend-for-frontend or reverse proxy, or use per-user sessions instead of shipping a key to the browser.
 - **Expression evaluation is not code execution.** Expressions are parsed by a small recursive-descent parser and evaluated over a float64 AST; there is no `eval`, shell, template expansion, or reflection. Request bodies for `/api/v1/calculate` are capped at 16 KiB and must be a single JSON object with a string `expression`; unknown fields and trailing data are rejected (field-name matching follows Go's `encoding/json`, as noted in the API reference).
 - **Resource bounds:** the body limit bounds expression size; there is no separate token/AST size limit, and recursion depth follows expression nesting within that byte cap. Rate limiting bounds authenticated request volume per client IP. If the API is exposed to untrusted clients, add an edge limit as well.
 - **Rate-limit scope and memory.** Rate limiting is per client IP in process memory (direct `RemoteAddr`, `X-Forwarded-For` is not trusted). It does not persist across restarts or coordinate across instances. Idle client entries are pruned once they have been idle for a full refill interval, but cleanup is opportunistic (it runs on request activity, at most once per minute), so a burst of many distinct source addresses — for example IPv6 rotation — can grow the map within a sweep window; use an edge limiter or hard cap in front if that matters. Because authentication runs before rate limiting, invalid-key attempts return `401` without consuming quota; an internet-facing deployment should add edge/gateway rate limiting to slow credential guessing. Clients behind the same NAT share an IP and therefore a quota; behind a reverse proxy all requests appear to come from the proxy's IP, so apply per-client limiting at the proxy/edge or adjust deployment topology. The server speaks plain HTTP locally; terminate TLS at a reverse proxy on untrusted networks.
@@ -495,7 +508,9 @@ Suggested next milestone: wire the frontend to `POST /api/v1/calculate` (typed c
 | Vite fails with an unsupported Node version | `nvm use` (uses `.nvmrc` → Node 24) or install Node 24.15+ / Node 22.22.2+. |
 | Vite exits because port 5173 is in use | Stop the process using it (`lsof -i :5173`) or run `cd frontend && npm run dev -- --port 5174`; then add that origin to `CORS_ALLOWED_ORIGINS` and restart the backend. |
 | Backend exits with a missing `CALCULATOR_API_KEY` error | Copy `backend/.env.example` to `backend/.env` (the example includes a dev key), then run `make dev-backend` (or source `backend/.env` before `go run`, since the binary does not load `.env` itself). Old `API_KEY` variables are ignored. |
-| API key rejected in the UI | Make `frontend/.env`'s `VITE_API_KEY` match `backend/.env`'s `CALCULATOR_API_KEY`, then restart Vite (Vite reads env at startup) and the backend. |
+| API key rejected in the UI | Make `frontend/.env`'s `VITE_CALCULATOR_API_KEY` match `backend/.env`'s `CALCULATOR_API_KEY`, then restart Vite (Vite reads env at startup) and the backend. |
+| UI says the API key is not configured | Copy `frontend/.env.example` to `frontend/.env`, set `VITE_CALCULATOR_API_KEY` to the backend's `CALCULATOR_API_KEY`, and restart the Vite dev server. |
+| UI says it cannot reach the API | Start the backend, confirm `VITE_API_BASE_URL` in `frontend/.env` matches its `PORT`, and make sure the page origin is listed in `CORS_ALLOWED_ORIGINS`; restart Vite after env changes. |
 | Browser reports a CORS error | The page origin (`http://localhost:5173`) must be listed in `CORS_ALLOWED_ORIGINS`; restart the backend after changing it. |
 | Port 8080 is in use | Set `PORT` in `backend/.env` and `VITE_API_BASE_URL` in `frontend/.env` to the new port, then restart both. |
 | Rate limit hit while testing | Wait for the current client IP's bucket to refill (`RATE_LIMIT_REQUESTS` per `RATE_LIMIT_INTERVAL`, default 60 per minute) or raise those values and restart the backend. Behind a shared IP/proxy, other clients may be consuming the same bucket; see [Rate limiting](#rate-limiting). |

@@ -45,30 +45,11 @@ export function LogoMark({ className }: { className?: string }) {
   )
 }
 
-export function RefreshIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-      <path d="M21 3v5h-5" />
-    </Svg>
-  )
-}
-
 export function CheckCircleIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <circle cx="12" cy="12" r="9" />
       <path d="m8.5 12.4 2.4 2.4 4.6-5" />
-    </Svg>
-  )
-}
-
-export function XCircleIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="12" cy="12" r="9" />
-      <path d="m15 9-6 6" />
-      <path d="m9 9 6 6" />
     </Svg>
   )
 }
@@ -91,78 +72,21 @@ export function LoaderIcon(props: IconProps) {
   )
 }
 
-export function ActivityIcon(props: IconProps) {
+export function ArrowRightIcon(props: IconProps) {
   return (
     <Svg {...props}>
-      <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+      <path d="M5 12h14" />
+      <path d="m12 5 7 7-7 7" />
     </Svg>
   )
 }
 
-export function KeyIcon(props: IconProps) {
+export function BackspaceIcon(props: IconProps) {
   return (
     <Svg {...props}>
-      <circle cx="7.5" cy="15.5" r="5.5" />
-      <path d="m21 2-9.6 9.6" />
-      <path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4" />
-    </Svg>
-  )
-}
-
-export function ArrowDownIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M12 5v14" />
-      <path d="m19 12-7 7-7-7" />
-    </Svg>
-  )
-}
-
-export function ShieldCheckIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
-      <path d="m9 12 2 2 4-4" />
-    </Svg>
-  )
-}
-
-export function ServerIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <rect x="2" y="3" width="20" height="8" rx="2" />
-      <rect x="2" y="13" width="20" height="8" rx="2" />
-      <path d="M6 7h.01" />
-      <path d="M6 17h.01" />
-    </Svg>
-  )
-}
-
-export function AppWindowIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <path d="M3 9h18" />
-      <path d="M9 21V9" />
-    </Svg>
-  )
-}
-
-export function CodeIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1" />
-      <path d="M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1" />
-    </Svg>
-  )
-}
-
-export function FlaskIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2" />
-      <path d="M8.5 2h7" />
-      <path d="M7 16h10" />
+      <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z" />
+      <path d="m18 9-6 6" />
+      <path d="m12 9 6 6" />
     </Svg>
   )
 }
