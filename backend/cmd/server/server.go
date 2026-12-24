@@ -14,6 +14,7 @@ import (
 	"github.com/munirkarsli/calculator/backend/internal/config"
 	"github.com/munirkarsli/calculator/backend/internal/httpapi"
 	"github.com/munirkarsli/calculator/backend/internal/ratelimit"
+	"github.com/munirkarsli/calculator/backend/internal/resultcache"
 )
 
 // shutdownTimeout bounds how long in-flight requests may take to finish after
@@ -21,14 +22,15 @@ import (
 const shutdownTimeout = 10 * time.Second
 
 // newServer builds the HTTP server for cfg: the router with the configured API
-// key, per-client-IP rate limiter, CORS origins, and logger, plus the
-// production read/write/idle timeouts.
+// key, per-client-IP rate limiter, in-memory result cache (fixed 5-minute TTL),
+// CORS origins, and logger, plus the production read/write/idle timeouts.
 func newServer(cfg config.Config, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr: cfg.Addr(),
 		Handler: httpapi.NewRouter(httpapi.Options{
 			APIKey:         cfg.APIKey,
 			Limiter:        ratelimit.New(cfg.RateLimitRequests, cfg.RateLimitInterval),
+			Cache:          resultcache.New(resultcache.DefaultTTL),
 			AllowedOrigins: cfg.CORSAllowedOrigins,
 			Logger:         logger,
 		}),

@@ -75,9 +75,16 @@
 //     syntax; it performs no arithmetic.
 //   - eval.go: AST walk with float64 and domain/overflow checks.
 //   - errors.go: the Error type and the stable Code* constants.
-//   - calculator.go: Evaluate, orchestrating tokenize -> parse -> evaluate and
-//     normalizing negative zero.
+//   - calculator.go: Compile (tokenize -> parse), (*Compiled).Evaluate
+//     (evaluate + normalize negative zero), and Evaluate, the convenience
+//     wrapper equivalent to Compile followed by (*Compiled).Evaluate.
+//
+// Compile performs only lexical and syntax validation; expressions that are
+// syntactically valid but mathematically invalid (such as "1 / 0") compile
+// successfully and report their error from Evaluate. A Compiled is immutable
+// and may be evaluated repeatedly and concurrently.
 //
 // The package imports only the standard library and has no HTTP, JSON, auth,
-// or configuration concerns. Evaluate is pure and safe for concurrent use.
+// or configuration concerns. Compile, Compiled.Evaluate, and Evaluate are pure
+// and safe for concurrent use.
 package calculator

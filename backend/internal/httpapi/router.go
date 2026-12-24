@@ -13,6 +13,7 @@ import (
 	"github.com/munirkarsli/calculator/backend/internal/auth"
 	"github.com/munirkarsli/calculator/backend/internal/httpjson"
 	"github.com/munirkarsli/calculator/backend/internal/ratelimit"
+	"github.com/munirkarsli/calculator/backend/internal/resultcache"
 )
 
 // Routing and fallback error details.
@@ -25,11 +26,13 @@ const (
 	internalErrorMessage    = "Internal server error"
 )
 
-// Options configures the HTTP router. Limiter is required; Logger defaults to
-// slog.Default(). An empty APIKey makes protected routes reject every request.
+// Options configures the HTTP router. Limiter and Cache are required; Logger
+// defaults to slog.Default(). An empty APIKey makes protected routes reject
+// every request.
 type Options struct {
 	APIKey         string
 	Limiter        *ratelimit.Limiter
+	Cache          *resultcache.Cache
 	AllowedOrigins []string
 	Logger         *slog.Logger
 }
@@ -42,9 +45,15 @@ type Options struct {
 // client-IP rate limiting. GET /healthz is public and exempt from both. The
 // calculator endpoint is POST /api/v1/calculate; GET /api/v1/ping is a
 // protected connectivity probe.
+//
+// NewRouter panics if Limiter or Cache is nil: both are process-wide,
+// stateful dependencies that the composition root must supply explicitly.
 func NewRouter(opts Options) http.Handler {
 	if opts.Limiter == nil {
 		panic("httpapi: Options.Limiter is required")
+	}
+	if opts.Cache == nil {
+		panic("httpapi: Options.Cache is required")
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -75,7 +84,7 @@ func NewRouter(opts Options) http.Handler {
 			opts.Limiter.Middleware(ratelimit.ClientIP),
 		)
 		r.Get("/ping", handlePing)
-		r.Post("/calculate", handleCalculate(logger))
+		r.Post("/calculate", handleCalculate(logger, opts.Cache))
 	})
 
 	// The custom 405 handler cannot see chi's internal allowed-method list, so

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 )
@@ -404,4 +405,232 @@ func ExampleEvaluate_error() {
 	// Output:
 	// Division by zero at position 3
 	// code=division_by_zero position=3
+}
+
+// TestCompileValidExpressions checks that Compile accepts valid expressions,
+// that Compiled.Evaluate matches Evaluate exactly (including negative-zero
+// normalization), and that a Compiled can be evaluated repeatedly.
+func TestCompileValidExpressions(t *testing.T) {
+	tests := []struct {
+		name string
+		expr string
+		want float64
+	}{
+		{name: "precedence", expr: "1 + 2 * 3", want: 7},
+		{name: "right associative power", expr: "2 ^ 3 ^ 2", want: 512},
+		{name: "sqrt", expr: "sqrt(16)", want: 4},
+		{name: "irrational sqrt", expr: "sqrt(2)", want: math.Sqrt(2)},
+		{name: "percent", expr: "50%", want: 0.5},
+		{name: "percent in product", expr: "25% * 4", want: 1},
+		{name: "grouped arithmetic", expr: "(5 + 3) * (10 - 2) / 4", want: 16},
+		{name: "leading decimal points", expr: ".5 + .5", want: 1},
+		{name: "trailing decimal point", expr: "5.", want: 5},
+		{name: "exact division", expr: "1 / 4", want: 0.25},
+		{name: "negative base integer power", expr: "(-8) ^ 3", want: -512},
+		{name: "negative exponent", expr: "2^-3", want: 0.125},
+		{name: "surrounding whitespace", expr: "  2 + 2  ", want: 4},
+		{name: "negative zero literal", expr: "-0", want: 0},
+		{name: "negative zero result", expr: "0 * -1", want: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			compiled, err := Compile(tt.expr)
+			if err != nil {
+				t.Fatalf("Compile(%q) error = %v, want success", tt.expr, err)
+			}
+			if compiled == nil {
+				t.Fatalf("Compile(%q) = nil, want *Compiled", tt.expr)
+			}
+
+			got, err := compiled.Evaluate()
+			if err != nil {
+				t.Fatalf("Compiled.Evaluate(%q) error = %v, want success", tt.expr, err)
+			}
+			if math.IsNaN(got) || math.IsInf(got, 0) {
+				t.Fatalf("Compiled.Evaluate(%q) = %v, want finite", tt.expr, got)
+			}
+			if got != tt.want {
+				t.Errorf("Compiled.Evaluate(%q) = %v, want %v", tt.expr, got, tt.want)
+			}
+			if got == 0 && math.Signbit(got) {
+				t.Errorf("Compiled.Evaluate(%q) = -0, want +0", tt.expr)
+			}
+
+			// The Evaluate wrapper must return exactly the same result.
+			wrapped, err := Evaluate(tt.expr)
+			if err != nil {
+				t.Fatalf("Evaluate(%q) error = %v, want success", tt.expr, err)
+			}
+			if wrapped != got {
+				t.Errorf("Evaluate(%q) = %v, Compiled.Evaluate = %v; want identical", tt.expr, wrapped, got)
+			}
+
+			// A Compiled is immutable and reusable: a second evaluation yields
+			// the same result.
+			again, err := compiled.Evaluate()
+			if err != nil {
+				t.Fatalf("second Compiled.Evaluate(%q) error = %v", tt.expr, err)
+			}
+			if again != got {
+				t.Errorf("second Compiled.Evaluate(%q) = %v, want %v", tt.expr, again, got)
+			}
+		})
+	}
+}
+
+// TestCompileErrorsMatchEvaluate covers lexical and syntax errors: Compile must
+// reject them with the same *Error metadata as Evaluate and return no Compiled
+// value. Literal overflow is a lexical error (tokenizer), so it fails at Compile
+// too and is reported as numeric_overflow, not invalid_expression.
+func TestCompileErrorsMatchEvaluate(t *testing.T) {
+	const (
+		end        = "Unexpected end of expression"
+		missing    = "Expected ')'"
+		sqrtOpen   = "Expected '(' after 'sqrt'"
+		unknownSin = "Unknown function or identifier 'sin'"
+		multiple   = "Invalid number: multiple decimal points"
+		outOfRange = "Number is out of range for float64"
+	)
+	tests := []errorCase{
+		{name: "empty expression", expr: "", code: CodeInvalidExpression, message: "Expression is empty", pos: 0},
+		{name: "whitespace only", expr: "   ", code: CodeInvalidExpression, message: "Expression is empty", pos: 0},
+		{name: "invalid character", expr: "2 & 3", code: CodeInvalidExpression, message: "Invalid character '&'", pos: 3},
+		{name: "multiple decimal points", expr: "1.2.3", code: CodeInvalidExpression, message: multiple, pos: 4},
+		{name: "lone decimal point", expr: ".", code: CodeInvalidExpression, message: "Invalid number", pos: 1},
+		{name: "literal overflow", expr: strings.Repeat("9", 400), code: CodeNumericOverflow, message: outOfRange, pos: 1},
+		{name: "invalid operator sequence", expr: "2 + * 3", code: CodeInvalidExpression, message: "Unexpected token '*'", pos: 5},
+		{name: "unclosed parenthesis", expr: "(1 + 2", code: CodeInvalidExpression, message: missing, pos: 7},
+		{name: "extra closing parenthesis", expr: "1 + 2)", code: CodeInvalidExpression, message: "Unexpected token ')'", pos: 6},
+		{name: "trailing operator", expr: "2 +", code: CodeInvalidExpression, message: end, pos: 4},
+		{name: "sqrt missing parentheses", expr: "sqrt 9", code: CodeInvalidExpression, message: sqrtOpen, pos: 6},
+		{name: "unknown function", expr: "sin(1)", code: CodeInvalidExpression, message: unknownSin, pos: 1},
+		{name: "implicit multiplication", expr: "2(3)", code: CodeInvalidExpression, message: "Unexpected token '('", pos: 2},
+		{name: "scientific notation", expr: "1e3", code: CodeInvalidExpression, message: "Unexpected token 'e3'", pos: 2},
+		{name: "unary plus", expr: "+5", code: CodeInvalidExpression, message: "Unexpected token '+'", pos: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			compiled, err := Compile(tt.expr)
+			assertError(t, err, tt.code, tt.message, tt.pos)
+			if compiled != nil {
+				t.Errorf("Compile(%q) = non-nil Compiled on error, want nil", tt.expr)
+			}
+
+			// The wrapper must report exactly the same error and no value.
+			value, err := Evaluate(tt.expr)
+			assertError(t, err, tt.code, tt.message, tt.pos)
+			if value != 0 {
+				t.Errorf("Evaluate(%q) value = %v on error, want 0", tt.expr, value)
+			}
+		})
+	}
+}
+
+// TestCompileDefersSemanticErrorsToEvaluate checks the split between syntax and
+// math: expressions that are syntactically valid compile successfully, and the
+// resulting Compiled reports division-by-zero, domain, and overflow errors from
+// Evaluate with the same metadata as Evaluate.
+func TestCompileDefersSemanticErrorsToEvaluate(t *testing.T) {
+	tests := []errorCase{
+		{name: "division by zero", expr: "1 / 0", code: CodeDivisionByZero, message: "Division by zero", pos: 3},
+		{name: "zero to negative power", expr: "0^-1", code: CodeDivisionByZero, message: "Division by zero: zero raised to a negative power", pos: 2},
+		{name: "sqrt of negative", expr: "sqrt(-4)", code: CodeDomainError, message: "Square root of a negative number", pos: 1},
+		{name: "negative base rational exponent", expr: "(-8) ^ (1 / 3)", code: CodeDomainError, message: "Negative base requires an integer exponent", pos: 6},
+		{name: "power overflow", expr: "10 ^ 309", code: CodeNumericOverflow, message: "Numeric overflow", pos: 4},
+		{name: "error inside percent", expr: "(1/0)%", code: CodeDivisionByZero, message: "Division by zero", pos: 3},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			compiled, err := Compile(tt.expr)
+			if err != nil {
+				t.Fatalf("Compile(%q) error = %v, want success (valid syntax)", tt.expr, err)
+			}
+			if compiled == nil {
+				t.Fatalf("Compile(%q) = nil, want *Compiled", tt.expr)
+			}
+
+			got, err := compiled.Evaluate()
+			assertError(t, err, tt.code, tt.message, tt.pos)
+			if got != 0 {
+				t.Errorf("Compiled.Evaluate(%q) value = %v on error, want 0", tt.expr, got)
+			}
+
+			// Evaluate must report the same error and no value.
+			wrapped, err := Evaluate(tt.expr)
+			assertError(t, err, tt.code, tt.message, tt.pos)
+			if wrapped != 0 {
+				t.Errorf("Evaluate(%q) value = %v on error, want 0", tt.expr, wrapped)
+			}
+		})
+	}
+}
+
+// TestCompiledNilAndZeroValue documents the defensive behavior for a nil
+// *Compiled or one that was not produced by Compile: Evaluate reports
+// invalid_expression instead of panicking.
+func TestCompiledNilAndZeroValue(t *testing.T) {
+	tests := []struct {
+		name string
+		c    *Compiled
+	}{
+		{name: "nil compiled", c: nil},
+		{name: "zero compiled", c: &Compiled{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.c.Evaluate()
+			assertError(t, err, CodeInvalidExpression, "Invalid expression", 0)
+			if got != 0 {
+				t.Errorf("value = %v on error, want 0", got)
+			}
+		})
+	}
+}
+
+// TestCompiledConcurrentEvaluate evaluates one Compiled from many goroutines to
+// prove it is immutable and safe for concurrent use (run under -race).
+func TestCompiledConcurrentEvaluate(t *testing.T) {
+	compiled, err := Compile("2 ^ 10 + sqrt(16) * 3")
+	if err != nil {
+		t.Fatalf("Compile error = %v", err)
+	}
+	const (
+		goroutines = 8
+		iterations = 100
+		want       = 1036
+	)
+
+	var wg sync.WaitGroup
+	errCh := make(chan string, 1)
+	report := func(msg string) {
+		select {
+		case errCh <- msg:
+		default:
+		}
+	}
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < iterations; j++ {
+				got, err := compiled.Evaluate()
+				if err != nil {
+					report("Evaluate error: " + err.Error())
+					return
+				}
+				if got != want {
+					report("Evaluate result mismatch")
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for msg := range errCh {
+		t.Fatal(msg)
+	}
 }

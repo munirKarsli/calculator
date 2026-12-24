@@ -63,6 +63,20 @@ func serverRequest(h http.Handler, method, target, remoteAddr string, headers ma
 	return rec
 }
 
+// serverRequestWithBody serves one request with a body through h directly.
+func serverRequestWithBody(h http.Handler, method, target, remoteAddr, body string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if remoteAddr != "" {
+		req.RemoteAddr = remoteAddr
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
 // clearServerEnv blanks every variable the config loader reads so run() tests
 // are isolated from the surrounding environment. t.Setenv restores them.
 func clearServerEnv(t *testing.T) {
@@ -158,6 +172,56 @@ func TestNewServerWiringAndTimeouts(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
 		t.Errorf("Access-Control-Allow-Origin = %q, want configured origin", got)
+	}
+}
+
+// TestNewServerWiresDefaultResultCache checks that the composition root builds
+// the router with a working default-TTL result cache: identical calculations
+// return cached:false first and cached:true second through the full
+// auth/rate-limit stack.
+func TestNewServerWiresDefaultResultCache(t *testing.T) {
+	srv := newServer(testServerConfig(), discardLogger())
+
+	headers := map[string]string{
+		"X-API-Key":    testServerAPIKey,
+		"Content-Type": "application/json",
+	}
+	const (
+		remoteAddr = "198.51.100.7:2000"
+		body       = `{"expression":"6 * 7"}`
+	)
+
+	first := serverRequestWithBody(srv.Handler, http.MethodPost, "/api/v1/calculate", remoteAddr, body, headers)
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status = %d, want 200; body = %s", first.Code, first.Body.String())
+	}
+	if got := first.Body.String(); got != `{"expression":"6 * 7","result":42,"cached":false}` {
+		t.Errorf("first body = %q, want cached:false response", got)
+	}
+
+	second := serverRequestWithBody(srv.Handler, http.MethodPost, "/api/v1/calculate", remoteAddr, body, headers)
+	if second.Code != http.StatusOK {
+		t.Fatalf("second status = %d, want 200; body = %s", second.Code, second.Body.String())
+	}
+	if got := second.Body.String(); got != `{"expression":"6 * 7","result":42,"cached":true}` {
+		t.Errorf("second body = %q, want cached:true response", got)
+	}
+
+	// Each server gets its own cache: a second server must evaluate the same
+	// expression instead of sharing the first server's cached entry.
+	other := newServer(testServerConfig(), discardLogger())
+	fresh := serverRequestWithBody(other.Handler, http.MethodPost, "/api/v1/calculate", remoteAddr, body, headers)
+	if fresh.Code != http.StatusOK {
+		t.Fatalf("second server status = %d, want 200; body = %s", fresh.Code, fresh.Body.String())
+	}
+	if got := fresh.Body.String(); got != `{"expression":"6 * 7","result":42,"cached":false}` {
+		t.Errorf("second server body = %q, want cached:false (caches must not be shared)", got)
+	}
+
+	// Authentication is still enforced before the cache is consulted.
+	unauth := serverRequestWithBody(srv.Handler, http.MethodPost, "/api/v1/calculate", remoteAddr, body, map[string]string{"Content-Type": "application/json"})
+	if unauth.Code != http.StatusUnauthorized {
+		t.Errorf("unauthenticated status = %d, want 401", unauth.Code)
 	}
 }
 

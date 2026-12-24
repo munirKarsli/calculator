@@ -11,6 +11,7 @@ import (
 
 	"github.com/munirkarsli/calculator/backend/internal/httpjson"
 	"github.com/munirkarsli/calculator/backend/internal/ratelimit"
+	"github.com/munirkarsli/calculator/backend/internal/resultcache"
 )
 
 func TestRecovererReturns500JSONAndLogsPanic(t *testing.T) {
@@ -321,6 +322,7 @@ func TestNilLoggerDefaultsToSlogDefault(t *testing.T) {
 		router := NewRouter(Options{
 			APIKey:         testAPIKey,
 			Limiter:        ratelimit.New(10, time.Minute),
+			Cache:          resultcache.New(resultcache.DefaultTTL, resultcache.WithClock(newFakeClock().Now)),
 			AllowedOrigins: testOrigins,
 		})
 		rec := doRequest(router, http.MethodGet, "/healthz", nil)

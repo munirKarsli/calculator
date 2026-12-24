@@ -13,6 +13,7 @@ import (
 
 	"github.com/munirkarsli/calculator/backend/internal/httpjson"
 	"github.com/munirkarsli/calculator/backend/internal/ratelimit"
+	"github.com/munirkarsli/calculator/backend/internal/resultcache"
 )
 
 const (
@@ -45,16 +46,20 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// testEnv bundles a router with its deterministic clock and captured logs.
+// testEnv bundles a router with its deterministic clock, result cache, and
+// captured logs.
 type testEnv struct {
 	handler http.Handler
 	clock   *fakeClock
+	cache   *resultcache.Cache
 	logs    *bytes.Buffer
 }
 
 // newTestEnv builds a router whose per-client-IP token bucket allows limit
-// requests per interval, backed by a fake clock. Optional mutators can override
-// router options such as AllowedOrigins before the router is built.
+// requests per interval and whose result cache has the default 5-minute TTL,
+// both backed by the same fake clock. Optional mutators can override router
+// options such as AllowedOrigins or APIKey before the router is built; env.cache
+// reflects the final Options.Cache.
 func newTestEnv(t *testing.T, limit int, interval time.Duration, mutate ...func(*Options)) *testEnv {
 	t.Helper()
 
@@ -63,13 +68,14 @@ func newTestEnv(t *testing.T, limit int, interval time.Duration, mutate ...func(
 	opts := Options{
 		APIKey:         testAPIKey,
 		Limiter:        ratelimit.New(limit, interval, ratelimit.WithClock(clock.Now)),
+		Cache:          resultcache.New(resultcache.DefaultTTL, resultcache.WithClock(clock.Now)),
 		AllowedOrigins: append([]string(nil), testOrigins...),
 		Logger:         slog.New(slog.NewJSONHandler(logs, nil)),
 	}
 	for _, fn := range mutate {
 		fn(&opts)
 	}
-	return &testEnv{handler: NewRouter(opts), clock: clock, logs: logs}
+	return &testEnv{handler: NewRouter(opts), clock: clock, cache: opts.Cache, logs: logs}
 }
 
 // doRequest serves one request through h from the default test client IP and

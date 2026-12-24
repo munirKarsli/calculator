@@ -391,6 +391,20 @@ func TestNewRouterRequiresLimiter(t *testing.T) {
 	}
 }
 
+func TestNewRouterRequiresCache(t *testing.T) {
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		NewRouter(Options{APIKey: testAPIKey, Limiter: ratelimit.New(10, time.Minute)})
+	}()
+	if recovered == nil {
+		t.Fatal("NewRouter without a Cache did not panic")
+	}
+	if msg, ok := recovered.(string); !ok || !strings.Contains(msg, "Options.Cache is required") {
+		t.Errorf("panic = %v, want it to mention Options.Cache is required", recovered)
+	}
+}
+
 // TestPingAuthHeaderCasing verifies HTTP header-name case-insensitivity: header
 // values are read through net/http, which canonicalizes wire header names, so
 // clients may send any casing; key values themselves remain case-sensitive.

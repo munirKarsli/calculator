@@ -12,6 +12,7 @@ import (
 
 	"github.com/munirkarsli/calculator/backend/internal/calculator"
 	"github.com/munirkarsli/calculator/backend/internal/httpjson"
+	"github.com/munirkarsli/calculator/backend/internal/resultcache"
 )
 
 // Request limits and request/response error details for POST /api/v1/calculate.
@@ -38,22 +39,46 @@ type calculateRequest struct {
 }
 
 // calculateResponse echoes the submitted expression and returns its result.
+// Cached reports whether the result was served from the in-memory result cache
+// instead of being evaluated for this request; it is always present.
 type calculateResponse struct {
 	Expression string  `json:"expression"`
 	Result     float64 `json:"result"`
+	Cached     bool    `json:"cached"`
 }
 
 // handleCalculate returns the handler for POST /api/v1/calculate, which
-// evaluates a mathematical expression and returns its result.
+// evaluates a mathematical expression and serves successful results from an
+// in-memory TTL cache.
 //
 // It is registered inside the protected /api/v1 group, so authentication and
-// rate limiting have already run when the returned handler is reached. Request
-// validation errors use the standard JSON error envelope with 4xx statuses;
-// errors returned by the calculator engine are mapped to 400 with their
+// rate limiting have already run when the returned handler is reached. The
+// request flow is ordered deliberately:
+//
+//  1. Content-Type and JSON request validation (400/413/415); failures are
+//     never cached.
+//  2. calculator.Compile performs lexical and syntax validation (400) before
+//     any cache lookup, so a malformed expression can never be answered from a
+//     cached entry, even if one was stored under that exact string.
+//  3. cache.Get serves a hit as 200 with cached:true and the stored result,
+//     without evaluating (and without a second parse). Hits still required
+//     authentication and consumed rate-limit quota.
+//  4. (*Compiled).Evaluate evaluates a miss; mathematical errors
+//     (division_by_zero, domain_error, numeric_overflow) map to 400 and are
+//     never cached.
+//  5. Only a successful result is stored with cache.Set and returned with
+//     cached:false.
+//
+// There is no single-flight coordination: concurrent cold requests for the same
+// expression may all miss, evaluate, and report cached:false; only completed
+// results are shared with later requests.
+//
+// Errors returned by the calculator engine are mapped to 400 with their
 // specific code (invalid_expression, division_by_zero, domain_error,
 // numeric_overflow). Only unexpected engine errors become 500 responses, and
-// those are logged through the router's configured logger.
-func handleCalculate(logger *slog.Logger) http.HandlerFunc {
+// those are logged through the router's configured logger. cache must not be
+// nil; NewRouter enforces that at construction.
+func handleCalculate(logger *slog.Logger, cache *resultcache.Cache) http.HandlerFunc {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -77,25 +102,51 @@ func handleCalculate(logger *slog.Logger) http.HandlerFunc {
 		}
 
 		expression := *req.Expression
-		result, err := calculator.Evaluate(expression)
+
+		// Syntax validation happens before the cache lookup: invalid syntax
+		// must always be rejected and never served from a cached value.
+		compiled, err := calculator.Compile(expression)
 		if err != nil {
-			var calcErr *calculator.Error
-			if errors.As(err, &calcErr) {
-				httpjson.WriteError(w, http.StatusBadRequest, calcErr.Code, calcErr.Error())
-				return
-			}
-			// The engine only returns *calculator.Error for bad input; anything
-			// else is a bug. Log it without echoing the expression or internals.
-			logger.Error("calculate: unexpected evaluation error", "error", err)
-			httpjson.WriteError(w, http.StatusInternalServerError, internalErrorCode, internalErrorMessage)
+			writeCalculatorError(w, logger, err, "compile")
 			return
 		}
 
+		if result, ok := cache.Get(expression); ok {
+			httpjson.Write(w, http.StatusOK, calculateResponse{
+				Expression: expression,
+				Result:     result,
+				Cached:     true,
+			})
+			return
+		}
+
+		result, err := compiled.Evaluate()
+		if err != nil {
+			writeCalculatorError(w, logger, err, "evaluation")
+			return
+		}
+
+		cache.Set(expression, result)
 		httpjson.Write(w, http.StatusOK, calculateResponse{
 			Expression: expression,
 			Result:     result,
+			Cached:     false,
 		})
 	}
+}
+
+// writeCalculatorError maps a calculator engine error to the response contract:
+// a *calculator.Error becomes a 400 carrying its stable code and message;
+// anything else is a bug, logged without the expression or internals, and
+// returned as a generic 500. stage names the pipeline step for the log entry.
+func writeCalculatorError(w http.ResponseWriter, logger *slog.Logger, err error, stage string) {
+	var calcErr *calculator.Error
+	if errors.As(err, &calcErr) {
+		httpjson.WriteError(w, http.StatusBadRequest, calcErr.Code, calcErr.Error())
+		return
+	}
+	logger.Error("calculate: unexpected "+stage+" error", "error", err)
+	httpjson.WriteError(w, http.StatusInternalServerError, internalErrorCode, internalErrorMessage)
 }
 
 // acceptsJSONBody reports whether a Content-Type header allows a JSON body. An

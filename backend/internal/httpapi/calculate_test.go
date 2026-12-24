@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/munirkarsli/calculator/backend/internal/httpjson"
 	"github.com/munirkarsli/calculator/backend/internal/ratelimit"
+	"github.com/munirkarsli/calculator/backend/internal/resultcache"
 )
 
 const calculatePath = "/api/v1/calculate"
@@ -106,7 +108,8 @@ func (errReader) Read([]byte) (int, error) { return 0, errors.New("simulated rea
 // calculate handler: it uses slog.Default() instead of panicking. The router
 // always supplies a logger, so this is defense in depth for direct use.
 func TestCalculateNilLogger(t *testing.T) {
-	h := handleCalculate(nil)
+	clock := newFakeClock()
+	h := handleCalculate(nil, resultcache.New(resultcache.DefaultTTL, resultcache.WithClock(clock.Now)))
 
 	t.Run("valid request", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, calculatePath, strings.NewReader(calculateBody(t, "2 + 2")))
@@ -117,7 +120,7 @@ func TestCalculateNilLogger(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
 		}
-		wantJSONBody(t, rec, `{"expression":"2 + 2","result":4}`)
+		wantJSONBody(t, rec, `{"expression":"2 + 2","result":4,"cached":false}`)
 	})
 
 	t.Run("invalid request", func(t *testing.T) {
@@ -163,7 +166,7 @@ func TestCalculateExampleResponse(t *testing.T) {
 
 	// The documented example: echo the exact expression and return 16 (JSON
 	// integer formatting, not 16.0 or "16").
-	wantJSONBody(t, rec, `{"expression":"(5 + 3) * (10 - 2) / 4","result":16}`)
+	wantJSONBody(t, rec, `{"expression":"(5 + 3) * (10 - 2) / 4","result":16,"cached":false}`)
 	decodeCalculateSuccess(t, rec)
 
 	if got := rec.Header().Get(ratelimit.LimitHeader); got != "10" {
@@ -988,5 +991,532 @@ func TestCalculateJSONFieldMatching(t *testing.T) {
 				t.Errorf("response = %+v, want expression %q result %v", got, tt.wantExpr, tt.wantResult)
 			}
 		})
+	}
+}
+
+// assertCachedBodyShape checks the successful calculate response contract: 200
+// JSON with exactly expression, result, and a JSON-boolean cached field.
+func assertCachedBodyShape(t *testing.T, rec *httptest.ResponseRecorder, wantExpression string, wantResult float64, wantCached bool) {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != httpjson.ContentType {
+		t.Errorf("Content-Type = %q, want %q", got, httpjson.ContentType)
+	}
+
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode body: %v; body = %s", err, rec.Body.String())
+	}
+	if len(raw) != 3 {
+		t.Errorf("top-level fields = %v, want exactly expression, result, cached", raw)
+	}
+	for _, key := range []string{"expression", "result", "cached"} {
+		if _, ok := raw[key]; !ok {
+			t.Errorf("response missing %q; body = %s", key, rec.Body.String())
+		}
+	}
+
+	var got struct {
+		Expression string  `json:"expression"`
+		Result     float64 `json:"result"`
+		Cached     *bool   `json:"cached"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v; body = %s", err, rec.Body.String())
+	}
+	if got.Expression != wantExpression {
+		t.Errorf("expression = %q, want %q", got.Expression, wantExpression)
+	}
+	if got.Result != wantResult {
+		t.Errorf("result = %v, want %v", got.Result, wantResult)
+	}
+	if got.Cached == nil {
+		t.Errorf("cached = null/absent, want JSON boolean %v", wantCached)
+	} else if *got.Cached != wantCached {
+		t.Errorf("cached = %v, want %v", *got.Cached, wantCached)
+	}
+}
+
+// assertErrorHasNoCachedField checks that error envelopes keep their original
+// shape: only "error", with no "cached" field (errors never enter the cache).
+func assertErrorHasNoCachedField(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &top); err != nil {
+		t.Fatalf("decode error body: %v; body = %s", err, rec.Body.String())
+	}
+	if len(top) != 1 {
+		t.Errorf("error top-level fields = %v, want only error", top)
+	}
+	if _, ok := top["error"]; !ok {
+		t.Errorf("error response missing error field; body = %s", rec.Body.String())
+	}
+	if _, ok := top["cached"]; ok {
+		t.Errorf("error response includes cached field; body = %s", rec.Body.String())
+	}
+}
+
+// TestCalculateCacheMissThenHit pins the first-miss/second-hit flow, the exact
+// response JSON for both, and that a cache hit still runs auth, rate limiting,
+// and CORS middleware and draws from the client's quota.
+func TestCalculateCacheMissThenHit(t *testing.T) {
+	const (
+		expr   = "6 * 7"
+		origin = "http://localhost:5173"
+	)
+	env := newTestEnv(t, 10, time.Minute)
+
+	first := postCalculate(env, calculateBody(t, expr), nil)
+	wantJSONBody(t, first, `{"expression":"6 * 7","result":42,"cached":false}`)
+	assertCachedBodyShape(t, first, expr, 42, false)
+	if got := first.Header().Get(ratelimit.LimitHeader); got != "10" {
+		t.Errorf("%s = %q, want %q", ratelimit.LimitHeader, got, "10")
+	}
+	if got := first.Header().Get(ratelimit.RemainingHeader); got != "9" {
+		t.Errorf("%s = %q, want %q", ratelimit.RemainingHeader, got, "9")
+	}
+	if result, ok := env.cache.Get(expr); !ok || result != 42 {
+		t.Errorf("cache after miss = (%v, %v), want (42, true)", result, ok)
+	}
+
+	// The cached hit echoes the current request expression and carries CORS
+	// headers and rate-limit accounting.
+	second := postCalculate(env, calculateBody(t, expr), map[string]string{"Origin": origin})
+	wantJSONBody(t, second, `{"expression":"6 * 7","result":42,"cached":true}`)
+	assertCachedBodyShape(t, second, expr, 42, true)
+	if got := second.Header().Get(ratelimit.LimitHeader); got != "10" {
+		t.Errorf("hit %s = %q, want %q", ratelimit.LimitHeader, got, "10")
+	}
+	if got := second.Header().Get(ratelimit.RemainingHeader); got != "8" {
+		t.Errorf("hit %s = %q, want %q (hits consume quota)", ratelimit.RemainingHeader, got, "8")
+	}
+	assertCORSAllowed(t, second, origin)
+	assertCORSExposes(t, second)
+	if result, ok := env.cache.Get(expr); !ok || result != 42 {
+		t.Errorf("cache after hit = (%v, %v), want (42, true)", result, ok)
+	}
+}
+
+// TestCalculateCacheHitBypassesEvaluation pre-seeds the cache with sentinel
+// values that differ from the real math (and, for a semantically invalid
+// expression, from anything evaluation could return). A hit must return the
+// stored value with cached:true without evaluating.
+func TestCalculateCacheHitBypassesEvaluation(t *testing.T) {
+	t.Run("valid expression returns sentinel", func(t *testing.T) {
+		env := newTestEnv(t, 10, time.Minute)
+		env.cache.Set("1 + 1", 99) // real math would be 2
+
+		rec := postCalculate(env, calculateBody(t, "1 + 1"), nil)
+		wantJSONBody(t, rec, `{"expression":"1 + 1","result":99,"cached":true}`)
+		assertCachedBodyShape(t, rec, "1 + 1", 99, true)
+		if got, ok := env.cache.Get("1 + 1"); !ok || got != 99 {
+			t.Errorf("cache after hit = (%v, %v), want (99, true)", got, ok)
+		}
+	})
+
+	t.Run("syntactically valid error expression is not evaluated on a hit", func(t *testing.T) {
+		// Compile succeeds for "sqrt(-4)" and the cache is consulted before
+		// Evaluate, so a pre-seeded entry is a hit even though evaluation would
+		// report domain_error. (Normal request flow never stores failing results.)
+		env := newTestEnv(t, 10, time.Minute)
+		env.cache.Set("sqrt(-4)", 123)
+
+		rec := postCalculate(env, calculateBody(t, "sqrt(-4)"), nil)
+		wantJSONBody(t, rec, `{"expression":"sqrt(-4)","result":123,"cached":true}`)
+		assertCachedBodyShape(t, rec, "sqrt(-4)", 123, true)
+	})
+}
+
+// TestCalculateCacheTTLAndNoRefreshOnHit pins the 5-minute TTL end to end:
+// hits do not extend it, exactly 5m after the storing request is a miss, and
+// that miss stores a fresh entry with its own 5-minute TTL.
+func TestCalculateCacheTTLAndNoRefreshOnHit(t *testing.T) {
+	const expr = "8 * 8"
+	env := newTestEnv(t, 20, time.Minute)
+
+	first := postCalculate(env, calculateBody(t, expr), nil)
+	assertCachedBodyShape(t, first, expr, 64, false)
+
+	// Hits at 4m and 4m59.999999999s must not refresh the TTL.
+	env.clock.Advance(4 * time.Minute)
+	assertCachedBodyShape(t, postCalculate(env, calculateBody(t, expr), nil), expr, 64, true)
+
+	env.clock.Advance(time.Minute - time.Nanosecond)
+	assertCachedBodyShape(t, postCalculate(env, calculateBody(t, expr), nil), expr, 64, true)
+
+	// Exactly 5m after the original Set: expired -> evaluated and re-stored.
+	env.clock.Advance(time.Nanosecond)
+	expired := postCalculate(env, calculateBody(t, expr), nil)
+	wantJSONBody(t, expired, `{"expression":"8 * 8","result":64,"cached":false}`)
+	assertCachedBodyShape(t, expired, expr, 64, false)
+
+	// The miss just stored a fresh 5m entry.
+	again := postCalculate(env, calculateBody(t, expr), nil)
+	assertCachedBodyShape(t, again, expr, 64, true)
+
+	env.clock.Advance(5*time.Minute - time.Nanosecond)
+	assertCachedBodyShape(t, postCalculate(env, calculateBody(t, expr), nil), expr, 64, true)
+	env.clock.Advance(time.Nanosecond)
+	final := postCalculate(env, calculateBody(t, expr), nil)
+	assertCachedBodyShape(t, final, expr, 64, false)
+}
+
+// TestCalculateCacheExactExpressionKeys pins exact-expression keys: whitespace
+// variants are independent entries, cached hits echo the current request
+// expression, and duplicate JSON keys use the decoder's last-wins value.
+func TestCalculateCacheExactExpressionKeys(t *testing.T) {
+	const origin = "http://localhost:5173"
+	env := newTestEnv(t, 20, time.Minute)
+
+	seeded := []struct {
+		expr     string
+		sentinel float64
+	}{
+		{expr: "1+1", sentinel: 11},
+		{expr: "1 + 1", sentinel: 22},
+		{expr: " 1+1 ", sentinel: 33},
+		{expr: "\t1+1\n", sentinel: 44},
+	}
+	for _, s := range seeded {
+		env.cache.Set(s.expr, s.sentinel)
+	}
+	for _, s := range seeded {
+		rec := postCalculate(env, calculateBody(t, s.expr), map[string]string{"Origin": origin})
+		assertCachedBodyShape(t, rec, s.expr, s.sentinel, true)
+		assertCORSAllowed(t, rec, origin)
+		if s.expr == "1 + 1" {
+			wantJSONBody(t, rec, `{"expression":"1 + 1","result":22,"cached":true}`)
+		}
+	}
+
+	// A variant that was not seeded is an independent miss, gets evaluated by
+	// the backend, and is cached under its own exact key.
+	const unseeded = "1  +  1"
+	miss := postCalculate(env, calculateBody(t, unseeded), nil)
+	wantJSONBody(t, miss, `{"expression":"1  +  1","result":2,"cached":false}`)
+	assertCachedBodyShape(t, miss, unseeded, 2, false)
+	hit := postCalculate(env, calculateBody(t, unseeded), nil)
+	assertCachedBodyShape(t, hit, unseeded, 2, true)
+
+	// Seeded entries were neither overwritten nor evicted.
+	for _, s := range seeded {
+		if got, ok := env.cache.Get(s.expr); !ok || got != s.sentinel {
+			t.Errorf("cache.Get(%q) = (%v, %v), want (%v, true)", s.expr, got, ok, s.sentinel)
+		}
+	}
+	if got, ok := env.cache.Get(unseeded); !ok || got != 2 {
+		t.Errorf("cache.Get(%q) = (%v, %v), want (2, true)", unseeded, got, ok)
+	}
+
+	t.Run("duplicate JSON keys use the decoded last value as the cache key", func(t *testing.T) {
+		dupEnv := newTestEnv(t, 10, time.Minute)
+		dupEnv.cache.Set("4 + 4", 88)
+
+		rec := postCalculate(dupEnv, `{"expression":"1 + 1","expression":"4 + 4"}`, nil)
+		wantJSONBody(t, rec, `{"expression":"4 + 4","result":88,"cached":true}`)
+		assertCachedBodyShape(t, rec, "4 + 4", 88, true)
+		if _, ok := dupEnv.cache.Get("1 + 1"); ok {
+			t.Error(`cache contains "1 + 1", want only the decoded last value "4 + 4"`)
+		}
+	})
+}
+
+// TestCalculateCacheLongExpressionKey pins that a near-limit expression is
+// stored and served under its exact string (long keys are not truncated).
+func TestCalculateCacheLongExpressionKey(t *testing.T) {
+	expr := strings.Repeat("(", 8000) + "2 + 2" + strings.Repeat(")", 8000)
+	env := newTestEnv(t, 10, time.Minute)
+
+	first := postCalculate(env, calculateBody(t, expr), nil)
+	assertCachedBodyShape(t, first, expr, 4, false)
+
+	second := postCalculate(env, calculateBody(t, expr), nil)
+	assertCachedBodyShape(t, second, expr, 4, true)
+	if got, ok := env.cache.Get(expr); !ok || got != 4 {
+		t.Errorf("cache.Get(long expression) = (%v, %v), want (4, true)", got, ok)
+	}
+}
+
+// TestCalculateCacheNormalizesNegativeZero pins that -0 is normalized to +0 by
+// the compiled evaluator before the result is cached: neither the miss nor the
+// cached hit may serialize -0, and the stored value is positive zero.
+func TestCalculateCacheNormalizesNegativeZero(t *testing.T) {
+	env := newTestEnv(t, 10, time.Minute)
+
+	for _, expr := range []string{"-0", "0 * -1", "sqrt(0) * -1"} {
+		t.Run(expr, func(t *testing.T) {
+			wantMiss := `{"expression":"` + expr + `","result":0,"cached":false}`
+			wantHit := `{"expression":"` + expr + `","result":0,"cached":true}`
+
+			first := postCalculate(env, calculateBody(t, expr), nil)
+			wantJSONBody(t, first, wantMiss)
+			assertCachedBodyShape(t, first, expr, 0, false)
+			if strings.Contains(first.Body.String(), `"result":-0`) {
+				t.Errorf("miss serialized negative zero: %s", first.Body.String())
+			}
+
+			stored, ok := env.cache.Get(expr)
+			if !ok || stored != 0 || math.Signbit(stored) {
+				t.Errorf("cache.Get(%q) = (%v, %v), want (+0, true)", expr, stored, ok)
+			}
+
+			second := postCalculate(env, calculateBody(t, expr), nil)
+			wantJSONBody(t, second, wantHit)
+			assertCachedBodyShape(t, second, expr, 0, true)
+			if strings.Contains(second.Body.String(), `"result":-0`) {
+				t.Errorf("cached hit serialized negative zero: %s", second.Body.String())
+			}
+		})
+	}
+}
+
+// TestCalculateErrorsAreNeverCached checks every error class — malformed JSON,
+// missing/empty expressions, syntax/lexical errors, literal overflow, and
+// semantic math errors — returns the unchanged error envelope (no cached field),
+// leaves nothing in the cache, and fails identically when repeated.
+func TestCalculateErrorsAreNeverCached(t *testing.T) {
+	env := newTestEnv(t, 100, time.Minute)
+	longLiteral := strings.Repeat("9", 400)
+
+	tests := []struct {
+		name       string
+		body       string
+		probeKey   string
+		probe      bool
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "malformed JSON", body: `{"expression":`, wantStatus: http.StatusBadRequest, wantCode: invalidRequestCode},
+		{name: "missing expression", body: `{}`, wantStatus: http.StatusBadRequest, wantCode: invalidRequestCode},
+		{name: "empty expression", body: calculateBody(t, ""), probeKey: "", probe: true, wantStatus: http.StatusBadRequest, wantCode: "invalid_expression"},
+		{name: "invalid syntax", body: calculateBody(t, "2 + * 3"), probeKey: "2 + * 3", probe: true, wantStatus: http.StatusBadRequest, wantCode: "invalid_expression"},
+		{name: "lone surrogate decodes to replacement char", body: `{"expression":"\ud800"}`, probeKey: "\ufffd", probe: true, wantStatus: http.StatusBadRequest, wantCode: "invalid_expression"},
+		{name: "literal overflow", body: calculateBody(t, longLiteral), probeKey: longLiteral, probe: true, wantStatus: http.StatusBadRequest, wantCode: "numeric_overflow"},
+		{name: "division by zero", body: calculateBody(t, "1 / 0"), probeKey: "1 / 0", probe: true, wantStatus: http.StatusBadRequest, wantCode: "division_by_zero"},
+		{name: "domain error", body: calculateBody(t, "sqrt(-4)"), probeKey: "sqrt(-4)", probe: true, wantStatus: http.StatusBadRequest, wantCode: "domain_error"},
+		{name: "overflow", body: calculateBody(t, "10 ^ 309"), probeKey: "10 ^ 309", probe: true, wantStatus: http.StatusBadRequest, wantCode: "numeric_overflow"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for attempt := 1; attempt <= 2; attempt++ {
+				rec := postCalculate(env, tt.body, nil)
+				decodeErrorCode(t, rec, tt.wantStatus, tt.wantCode)
+				assertErrorHasNoCachedField(t, rec)
+				if tt.probe {
+					if got, ok := env.cache.Get(tt.probeKey); ok {
+						t.Errorf("attempt %d: cache.Get(%q) = (%v, true), want miss (errors are never cached)", attempt, tt.probeKey, got)
+					}
+				}
+			}
+		})
+	}
+
+	// The cache still works for successful results after all those errors.
+	miss := postCalculate(env, calculateBody(t, "3 * 3"), nil)
+	wantJSONBody(t, miss, `{"expression":"3 * 3","result":9,"cached":false}`)
+	hit := postCalculate(env, calculateBody(t, "3 * 3"), nil)
+	wantJSONBody(t, hit, `{"expression":"3 * 3","result":9,"cached":true}`)
+}
+
+// TestCalculateValidationPrecedesCache pre-seeds entries under strings that fail
+// lexical/syntax validation and under request-level invalid cases. Validation
+// and body checks must run before any cache lookup, so none of the sentinels may
+// be served (or removed); only a genuinely valid expression is a hit.
+func TestCalculateValidationPrecedesCache(t *testing.T) {
+	env := newTestEnv(t, 100, time.Minute)
+	longLiteral := strings.Repeat("9", 400)
+
+	sentinels := []struct {
+		name     string
+		expr     string
+		sentinel float64
+		wantCode string
+	}{
+		{name: "invalid character", expr: "2 + @", sentinel: 111, wantCode: "invalid_expression"},
+		{name: "invalid operator sequence", expr: "2 + * 3", sentinel: 222, wantCode: "invalid_expression"},
+		{name: "empty expression", expr: "", sentinel: 333, wantCode: "invalid_expression"},
+		{name: "incomplete sqrt", expr: "sqrt(", sentinel: 444, wantCode: "invalid_expression"},
+		{name: "multiple decimal points", expr: "1.2.3", sentinel: 555, wantCode: "invalid_expression"},
+		{name: "literal overflow", expr: longLiteral, sentinel: 666, wantCode: "numeric_overflow"},
+	}
+	for _, s := range sentinels {
+		env.cache.Set(s.expr, s.sentinel)
+	}
+	for _, s := range sentinels {
+		t.Run(s.name, func(t *testing.T) {
+			rec := postCalculate(env, calculateBody(t, s.expr), nil)
+			decodeErrorCode(t, rec, http.StatusBadRequest, s.wantCode)
+			assertErrorHasNoCachedField(t, rec)
+			if got, ok := env.cache.Get(s.expr); !ok || got != s.sentinel {
+				t.Errorf("seeded cache entry for invalid expression changed: got (%v, %v), want (%v, true)", got, ok, s.sentinel)
+			}
+		})
+	}
+
+	// Request validation precedes the cache too: a missing expression is 400 even
+	// though the empty-expression key is seeded, and malformed JSON never looks
+	// anything up.
+	env.cache.Set("", 777)
+	rec := postCalculate(env, `{}`, nil)
+	decodeError(t, rec, http.StatusBadRequest, invalidRequestCode, missingExpressionMessage)
+	assertErrorHasNoCachedField(t, rec)
+	if got, ok := env.cache.Get(""); !ok || got != 777 {
+		t.Errorf("empty-expression sentinel after missing-expression request = (%v, %v), want (777, true)", got, ok)
+	}
+
+	rec = postCalculate(env, `{"expression":`, nil)
+	decodeError(t, rec, http.StatusBadRequest, invalidRequestCode, invalidRequestBodyMessage)
+	assertErrorHasNoCachedField(t, rec)
+
+	// 415 and 413 are decided before the cache as well: a warm entry for
+	// "1 + 1" must not be served for a wrong content type or an oversized body.
+	env.cache.Set("1 + 1", 5151)
+	rec = doRequestWithBody(env.handler, http.MethodPost, calculatePath, calculateBody(t, "1 + 1"), map[string]string{
+		"X-API-Key":    testAPIKey,
+		"Content-Type": "text/plain",
+	})
+	decodeError(t, rec, http.StatusUnsupportedMediaType, unsupportedMediaTypeCode, unsupportedMediaTypeMessage)
+	assertErrorHasNoCachedField(t, rec)
+
+	oversized := `{"expression":"1 + 1"}` + strings.Repeat(" ", 17*1024)
+	rec = postCalculate(env, oversized, nil)
+	decodeError(t, rec, http.StatusRequestEntityTooLarge, payloadTooLargeCode, payloadTooLargeMessage)
+	assertErrorHasNoCachedField(t, rec)
+
+	hit := postCalculate(env, calculateBody(t, "1 + 1"), nil)
+	wantJSONBody(t, hit, `{"expression":"1 + 1","result":5151,"cached":true}`)
+}
+
+// TestCalculateAuthAndRateLimitPrecedeCache covers warm-cache ordering: auth and
+// per-IP rate limiting run before any cache lookup. Unauthenticated requests are
+// 401 (no cached value, no quota), cached hits consume quota, an exhausted
+// bucket returns 429 instead of a cached 200, and refill restores the hit.
+func TestCalculateAuthAndRateLimitPrecedeCache(t *testing.T) {
+	const (
+		expr     = "6 * 7"
+		sentinel = 999.0
+		origin   = "http://localhost:5173"
+	)
+	env := newTestEnv(t, 2, 2*time.Second)
+	env.cache.Set(expr, sentinel)
+
+	// Warm cache does not bypass auth. Rejected requests never see the sentinel
+	// and never consume quota.
+	for _, key := range []string{"", "wrong-key", strings.ToUpper(testAPIKey)} {
+		rec := postCalculate(env, calculateBody(t, expr), map[string]string{"X-API-Key": key})
+		decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+		assertErrorHasNoCachedField(t, rec)
+		if got := rec.Header().Get(ratelimit.LimitHeader); got != "" {
+			t.Errorf("%s = %q on 401 with key %q, want empty", ratelimit.LimitHeader, got, key)
+		}
+	}
+	rec := doRequestWithBody(env.handler, http.MethodPost, calculatePath, calculateBody(t, expr), map[string]string{"Content-Type": "application/json"})
+	decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+	if got, ok := env.cache.Get(expr); !ok || got != sentinel {
+		t.Errorf("cache after unauthenticated requests = (%v, %v), want (%v, true)", got, ok, sentinel)
+	}
+
+	// Valid key: cached hits consume quota (2 allowed per 2s).
+	first := postCalculate(env, calculateBody(t, expr), map[string]string{"Origin": origin})
+	wantJSONBody(t, first, `{"expression":"6 * 7","result":999,"cached":true}`)
+	assertCachedBodyShape(t, first, expr, sentinel, true)
+	if got := first.Header().Get(ratelimit.LimitHeader); got != "2" {
+		t.Errorf("%s = %q, want %q", ratelimit.LimitHeader, got, "2")
+	}
+	if got := first.Header().Get(ratelimit.RemainingHeader); got != "1" {
+		t.Errorf("%s = %q, want %q", ratelimit.RemainingHeader, got, "1")
+	}
+	assertCORSAllowed(t, first, origin)
+	assertCORSExposes(t, first)
+
+	second := postCalculate(env, calculateBody(t, expr), nil)
+	wantJSONBody(t, second, `{"expression":"6 * 7","result":999,"cached":true}`)
+	if got := second.Header().Get(ratelimit.RemainingHeader); got != "0" {
+		t.Errorf("second hit %s = %q, want %q", ratelimit.RemainingHeader, got, "0")
+	}
+
+	// Exhausted bucket: 429, not a cached 200.
+	third := postCalculate(env, calculateBody(t, expr), map[string]string{"Origin": origin})
+	decodeError(t, third, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
+	if got := third.Header().Get(ratelimit.RetryAfterHeader); got != "1" {
+		t.Errorf("%s = %q, want %q", ratelimit.RetryAfterHeader, got, "1")
+	}
+	assertErrorHasNoCachedField(t, third)
+	assertCORSAllowed(t, third, origin)
+
+	// Auth still runs first while exhausted: a wrong key is 401, not 429.
+	bad := postCalculate(env, calculateBody(t, expr), map[string]string{"X-API-Key": "wrong-key"})
+	decodeError(t, bad, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+
+	// Health remains public, and the cache entry is intact.
+	if health := doRequest(env.handler, http.MethodGet, "/healthz", nil); health.Code != http.StatusOK {
+		t.Errorf("health while limited: status = %d, want 200", health.Code)
+	}
+	if got, ok := env.cache.Get(expr); !ok || got != sentinel {
+		t.Errorf("cache after 429s = (%v, %v), want (%v, true)", got, ok, sentinel)
+	}
+
+	// Refill restores the cached hit.
+	env.clock.Advance(2 * time.Second)
+	after := postCalculate(env, calculateBody(t, expr), nil)
+	wantJSONBody(t, after, `{"expression":"6 * 7","result":999,"cached":true}`)
+	if got := after.Header().Get(ratelimit.RemainingHeader); got != "1" {
+		t.Errorf("after refill %s = %q, want %q", ratelimit.RemainingHeader, got, "1")
+	}
+}
+
+// TestCalculateConcurrentWarmCacheHits sends many identical requests to a
+// pre-warmed cache from concurrent goroutines. Every request must be a
+// cached:true hit with the stored value; the cache does not need single-flight
+// for this, only thread-safe reads and consistent logging/quota accounting.
+func TestCalculateConcurrentWarmCacheHits(t *testing.T) {
+	const (
+		expr     = "9 * 9"
+		sentinel = 777.0
+		requests = 16
+	)
+	env := newTestEnv(t, 100, time.Minute)
+	env.cache.Set(expr, sentinel)
+	body := calculateBody(t, expr)
+
+	results := make(chan *httptest.ResponseRecorder, requests)
+	var wg sync.WaitGroup
+	for i := 0; i < requests; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results <- doRequestWithBody(env.handler, http.MethodPost, calculatePath, body, calculateHeaders(nil))
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	count := 0
+	for rec := range results {
+		count++
+		wantJSONBody(t, rec, `{"expression":"9 * 9","result":777,"cached":true}`)
+		assertCachedBodyShape(t, rec, expr, sentinel, true)
+	}
+	if count != requests {
+		t.Fatalf("responses = %d, want %d", count, requests)
+	}
+
+	// One log entry per request, and neither the API key nor the expression
+	// appears in the logs.
+	logs := env.logs.String()
+	if strings.Contains(logs, testAPIKey) {
+		t.Error("concurrent cache-hit logs contain the API key")
+	}
+	if strings.Contains(logs, expr) {
+		t.Error("concurrent cache-hit logs contain the request expression")
+	}
+	if entries := decodeLogEntries(t, env.logs.Bytes()); len(entries) != requests {
+		t.Errorf("log entries = %d, want %d", len(entries), requests)
+	}
+	if got, ok := env.cache.Get(expr); !ok || got != sentinel {
+		t.Errorf("cache after concurrent hits = (%v, %v), want (%v, true)", got, ok, sentinel)
 	}
 }
