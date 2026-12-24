@@ -1,8 +1,8 @@
 # Calculator
 
-A full-stack expression calculator built as a technical assignment: a React + TypeScript + Vite + Tailwind CSS frontend and a Go + Chi REST API with a hand-written expression engine, API-key authentication, and request rate limiting.
+A full-stack expression calculator built as a technical assignment: a React + TypeScript + Vite + Tailwind CSS frontend and a Go + Chi REST API with a hand-written expression engine, API-key authentication, and per-client-IP token-bucket rate limiting.
 
-> **Milestone 2 — Backend calculator engine.** The Go backend now evaluates complete mathematical expressions through `POST /api/v1/calculate`: nested parentheses, operator precedence and associativity, unary minus, decimals, percentages, `sqrt`, exponentiation, and explicit errors for invalid input, division by zero, domain errors, and overflow. The React frontend is still the Milestone 1 foundation/status page; the calculator UI and keypad are the next milestone.
+> **Milestone 2 — Backend calculator engine.** The Go backend evaluates complete mathematical expressions through `POST /api/v1/calculate`: nested parentheses, operator precedence and associativity, unary minus, decimals, percentages, `sqrt`, exponentiation, and explicit errors for invalid input, division by zero, domain errors, and overflow. All calculator endpoints require an API key (`CALCULATOR_API_KEY`, sent as `X-API-Key`) and are rate limited per client IP (default: 60 requests per minute). The React frontend is still the Milestone 1 foundation/status page; the calculator UI and keypad are the next milestone.
 
 ## Stack
 
@@ -26,7 +26,7 @@ calculator/
 │   ├── cmd/server/           # composition root: config, server, graceful shutdown
 │   ├── internal/
 │   │   ├── auth/             # API-key authentication middleware
-│   │   ├── ratelimit/        # in-memory token bucket + HTTP middleware
+│   │   ├── ratelimit/        # per-client-IP in-memory token bucket, cleanup, middleware
 │   │   ├── httpapi/          # Chi router, middleware, handlers (health, ping, calculate)
 │   │   ├── httpjson/         # shared JSON / error-envelope helpers
 │   │   ├── config/           # environment configuration and validation
@@ -97,7 +97,7 @@ Open <http://localhost:5173>. The page runs two live checks against the API: pub
 cd backend
 cp .env.example .env          # only if backend/.env does not exist yet
 go mod download
-set -a && . ./.env && set +a  # load PORT, API_KEY, rate-limit and CORS settings
+set -a && . ./.env && set +a  # load PORT, CALCULATOR_API_KEY, rate-limit and CORS settings
 go run ./cmd/server
 
 # Frontend (second terminal)
@@ -107,9 +107,9 @@ npm install
 npm run dev
 ```
 
-For the backend you can also export the variables manually (for example `API_KEY=dev-api-key-change-me go run ./cmd/server`) — `API_KEY` is required and the server exits with a clear error if it is missing. The Go binary reads environment variables only; it does not load `.env` by itself (`make dev-backend` sources it for you).
+For the backend you can also export the variables manually (for example `CALCULATOR_API_KEY=dev-api-key-change-me go run ./cmd/server`) — `CALCULATOR_API_KEY` is required and the server exits with a clear error if it is missing. The Go binary reads environment variables only; it does not load `.env` by itself (`make dev-backend` sources it for you).
 
-Both `.env` files are git-ignored; only `.env.example` files are committed. The example API key is for local development only — change it if you expose the server beyond your machine.
+Both `.env` files are git-ignored; only `.env.example` files are committed. The example API key is for local development only — change it if you expose the server beyond your machine. No API key is hardcoded in the Go source; it is read at startup from `CALCULATOR_API_KEY`.
 
 ## Build
 
@@ -132,17 +132,19 @@ cd frontend && npm run build
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `8080` | Port the API listens on (integer, 1–65535). |
-| `API_KEY` | **required** | Shared secret checked against the `X-API-Key` request header. No default; the server refuses to start without it. |
-| `RATE_LIMIT_RPS` | `5` | Token-bucket refill rate in requests per second (positive number; decimals allowed). |
-| `RATE_LIMIT_BURST` | `10` | Token-bucket capacity — maximum burst of requests allowed at once (integer ≥ 1). |
+| `CALCULATOR_API_KEY` | **required** | Shared secret checked against the `X-API-Key` request header. No default and no hardcoded fallback; the server refuses to start if it is missing or blank. |
+| `RATE_LIMIT_REQUESTS` | `60` | Token-bucket capacity per client IP — the maximum burst of requests allowed at once (integer ≥ 1). Also the number of tokens refilled each interval. |
+| `RATE_LIMIT_INTERVAL` | `1m` | Refill interval as a Go duration (`1m`, `60s`, `500ms`, …; must be positive). The bucket refills `RATE_LIMIT_REQUESTS` tokens over this interval, so the default is 60 requests per minute (1 token/sec). |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated exact browser origins allowed to call the API. `*` allows any origin (local experimentation only). |
+
+The backend reads only these names; the older `API_KEY`, `RATE_LIMIT_RPS`, and `RATE_LIMIT_BURST` variables are not read, so update an existing `backend/.env` if you are upgrading from an earlier revision.
 
 ### Frontend (`frontend/.env`)
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | `http://localhost:8080` | Base URL of the Go API. Trailing slashes are trimmed. |
-| `VITE_API_KEY` | empty | Sent as `X-API-Key` on protected requests (`/api/v1/ping`, and any future calculator UI call). Must match the backend's `API_KEY` for the authenticated check to pass. |
+| `VITE_API_KEY` | empty | Sent as `X-API-Key` on protected requests (`/api/v1/ping`, and any future calculator UI call). Must match the backend's `CALCULATOR_API_KEY` for the authenticated check to pass. |
 
 Vite only exposes variables prefixed with `VITE_` to the browser. **A `VITE_` API key is embedded in the client bundle and is not a secret** — see [Security notes](#security-notes).
 
@@ -274,6 +276,8 @@ Semantics and limits:
 
 ### Authentication
 
+The expected key is read at startup from the `CALCULATOR_API_KEY` environment variable. There is no default and no hardcoded key in the source; if the variable is missing or blank the server refuses to start. Every calculator endpoint — `GET /api/v1/ping` and `POST /api/v1/calculate` — requires the key; `GET /healthz` is public.
+
 Send the shared key in the `X-API-Key` header:
 
 ```bash
@@ -294,30 +298,33 @@ curl -i http://localhost:8080/api/v1/ping
 # {"error":{"code":"unauthorized","message":"Missing or invalid API key"}}
 ```
 
-The same rule applies to `POST /api/v1/calculate`: authentication runs before the body is parsed, so an unauthenticated request returns `401` even if the JSON or expression is invalid.
-
-The comparison is constant-time (SHA-256 digests compared with `subtle.ConstantTimeCompare`).
+The same rule applies to `POST /api/v1/calculate`: authentication runs in its own middleware before the body is parsed and before rate limiting, so an unauthenticated request returns `401` even if the JSON or expression is invalid and does not consume rate-limit quota. The comparison is constant-time (SHA-256 digests compared with `subtle.ConstantTimeCompare`), and key values are never logged (neither by the auth middleware nor by request logging).
 
 ### Rate limiting
 
-Token bucket per authenticated API key:
+In-memory token bucket **per client IP**:
 
-- Bucket capacity: `RATE_LIMIT_BURST` (default `10`); refill rate: `RATE_LIMIT_RPS` (default `5` per second); starts full.
-- Every allowed response includes `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
+- The client IP is the direct connection address (`RemoteAddr` host, port ignored; IPv4 and IPv6 are both supported). `X-Forwarded-For` is not trusted, so a reverse proxy in front of the API will make all clients share the proxy's IP unless you add edge/IP handling there.
+- Bucket capacity: `RATE_LIMIT_REQUESTS` (default `60`); the bucket refills `RATE_LIMIT_REQUESTS` tokens per `RATE_LIMIT_INTERVAL` (default `1m`), i.e. **60 requests per minute** with one token per second at defaults. The bucket starts full, so a client may burst up to the configured limit immediately.
+- Every rate-limited response includes `X-RateLimit-Limit` (the capacity, default `60`) and `X-RateLimit-Remaining` (whole tokens left after the request).
 - When the bucket is empty the API returns `429 Too Many Requests` with a `Retry-After` header (integer seconds, minimum 1) and code `rate_limit_exceeded`.
-- State is in memory: it resets when the server restarts and is per process (no Redis, by design). `/healthz` is exempt, as are CORS preflight requests (answered before auth and rate limiting).
-- All `/api/v1/*` routes using standard HTTP methods share the same bucket per API key, so `GET /api/v1/ping` and `POST /api/v1/calculate` draw from one quota.
-- On `/api/v1/*`, authentication runs before rate limiting. Invalid or missing keys are rejected with `401` and do not consume bucket tokens. Rate limiting runs before request validation, so an exhausted bucket returns `429` even for a malformed calculation request with a valid key.
+- All calculator routes share the same bucket per client IP, so `GET /api/v1/ping` and `POST /api/v1/calculate` draw from one quota for that IP. Different client IPs have independent buckets.
+- **Cleanup:** a bucket that has been idle for at least one full `RATE_LIMIT_INTERVAL` has refilled completely and is indistinguishable from a new client, so idle entries are removed. Sweeps run opportunistically inside `Allow` at most once per `min(interval, 1m)`, under the same mutex as token updates; memory stays bounded by recently active clients.
+- State is in memory and per process: it resets when the server restarts and is not shared across instances (no Redis, by design). `/healthz` is exempt, as are CORS preflight requests (answered before auth and rate limiting).
+- On `/api/v1/*`, authentication runs before rate limiting. Invalid or missing keys are rejected with `401`, carry no rate-limit headers, and do not consume bucket tokens. Rate limiting runs before request validation, so an exhausted bucket returns `429` even for a malformed calculation request with a valid key.
 
-Exhausting the bucket:
+Exhausting the default bucket (60 requests/minute/ip):
 
 ```bash
-for i in $(seq 1 12); do
+for i in $(seq 1 65); do
   curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/api/v1/ping \
     -H 'X-API-Key: dev-api-key-change-me'
 done
-# 200s while the initial burst lasts, then 429s once it is spent
+# 200s while the initial 60-token burst lasts, then 429s; tokens refill at
+# 60 per interval (1 per second by default), so waits of a second succeed.
 ```
+
+For a quick manual test, lower the limit in `backend/.env` (for example `RATE_LIMIT_REQUESTS=3`, `RATE_LIMIT_INTERVAL=10s`) and restart the backend.
 
 ### Error format
 
@@ -339,17 +346,17 @@ Every error uses one envelope:
 | `400` | `division_by_zero` | Division by zero, or zero raised to a negative power. |
 | `400` | `domain_error` | `sqrt` of a negative number, a negative base without an integer exponent, or any other non-real result. |
 | `400` | `numeric_overflow` | A numeric literal too large for `float64`, or a result that overflows to `±Inf`. |
-| `401` | `unauthorized` | Missing or invalid `X-API-Key`. |
+| `401` | `unauthorized` | Missing or invalid `X-API-Key`; no rate-limit headers are set and no quota is consumed. |
 | `404` | `not_found` | No route matches the path. |
 | `405` | `method_not_allowed` | Path exists, method does not. For known paths the response carries an `Allow` header listing supported methods (for example `GET` for `/api/v1/ping`, `POST` for `/api/v1/calculate`). |
 | `413` | `payload_too_large` | Request body exceeds the 16 KiB limit. |
 | `415` | `unsupported_media_type` | An explicit `Content-Type` other than `application/json`. |
-| `429` | `rate_limit_exceeded` | Token bucket is empty; see `Retry-After`. |
+| `429` | `rate_limit_exceeded` | The client IP's token bucket is empty; see `Retry-After` and the `X-RateLimit-*` headers. |
 | `500` | `internal_error` | Unexpected server error; details are logged, never returned. |
 
 Calculation error messages include a 1-based character position when the failure is tied to a token or operator (for example `Division by zero at position 3`); a whitespace-only expression reports `Expression is empty`. Parse errors never execute any code and no `eval` mechanism is used anywhere.
 
-On `/api/v1/*`, authentication and rate limiting are attached to the route group and run before route resolution and request validation for standard HTTP methods: an unknown path or wrong standard method without a valid key returns `401`, a request with a valid key can return `429` ahead of `404`/`405`/`400` when the bucket is empty, and a malformed `/api/v1/calculate` request with an exhausted bucket returns `429` rather than `400`.
+On `/api/v1/*`, authentication and rate limiting are attached to the route group and run before route resolution and request validation for standard HTTP methods: an unknown path or wrong standard method without a valid key returns `401`, a request with a valid key can return `429` ahead of `404`/`405`/`400` when that client IP's bucket is empty, and a malformed `/api/v1/calculate` request from an exhausted client IP returns `429` rather than `400`.
 
 One router-level exception: HTTP methods outside Chi's recognized set (the standard methods; for example a custom `BREW`) are rejected by Chi with `405` **before** the `/api/v1` group middleware runs. Such requests are neither authenticated nor rate limited and never reach a handler; for a known path they still receive the correct `Allow` header, while on a nonexistent path they get `405` with no `Allow` header. Standard wrong methods (`POST /api/v1/ping`, `GET /api/v1/calculate`, `PUT`, `HEAD`, `OPTIONS`, …) do go through auth and rate limiting first, as tested.
 
@@ -378,7 +385,7 @@ Chi router
   └─ global middleware: RequestID → request logging → CORS → panic recovery
        ├─ GET /healthz ──────────────────────────────► health handler
        └─ /api/v1 group
-            └─ API-key auth → token-bucket rate limit
+            └─ API-key auth → per-client-IP token bucket (in-memory, idle cleanup)
                  ├─ GET  /ping      ─────────────────► ping handler
                  └─ POST /calculate ─────────────────► JSON validation → expression engine
 ```
@@ -393,11 +400,11 @@ Layers are deliberately separate so each concern can be tested and replaced inde
   - `errors.go` — typed `*calculator.Error` with a stable `Code`, a message, and an optional 1-based position.
   - `calculator.go` — `Evaluate(expression string) (float64, error)` orchestrates tokenize → parse → evaluate and normalizes negative zero.
 - **`internal/httpapi`** — Chi router and middleware; handlers for health, ping, and calculate. `calculate.go` handles JSON decoding/validation, the 16 KiB body limit, content-type checks, and mapping `*calculator.Error` to `400` codes. It is the only place calculation results become HTTP responses.
-- **`internal/auth`** — API-key middleware; validates `X-API-Key` and stores the authenticated key in the request context.
-- **`internal/ratelimit`** — generic token-bucket limiter + middleware. It knows nothing about auth: the router supplies a key function that reads the authenticated key from context.
+- **`internal/auth`** — API-key middleware, separate from handlers and rate limiting. It compares SHA-256 digests of the configured `CALCULATOR_API_KEY` and the `X-API-Key` header in constant time, fails closed, returns the shared `401` envelope, and stores the authenticated key in the request context. It never logs the key.
+- **`internal/ratelimit`** — generic per-key token-bucket limiter, HTTP middleware, and `ClientIP` extraction. It knows nothing about auth: the router supplies `ratelimit.ClientIP` as the key function. Buckets are concurrency-safe (`sync.Mutex`), refill lazily from capacity `RATE_LIMIT_REQUESTS` at `RATE_LIMIT_REQUESTS` per `RATE_LIMIT_INTERVAL`, report `X-RateLimit-*` headers, return `429` + `Retry-After` + the standard error envelope, and prune idle client entries once they have been idle for a full refill interval (at the next sweep, which runs during `Allow`).
 - **`internal/httpjson`** — shared JSON response and error-envelope helpers used by handlers and middleware so error shapes stay consistent.
-- **`internal/config`** — environment parsing/validation, testable without mutating process env.
-- **`cmd/server`** — composition root only: loads config, builds dependencies, starts the HTTP server with timeouts, and shuts down gracefully on `SIGINT`/`SIGTERM`.
+- **`internal/config`** — environment parsing/validation (`PORT`, `CALCULATOR_API_KEY`, `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_INTERVAL`, `CORS_ALLOWED_ORIGINS`), testable without mutating process env.
+- **`cmd/server`** — composition root only: loads config, builds the limiter from the configured requests/interval, starts the HTTP server with timeouts, and shuts down gracefully on `SIGINT`/`SIGTERM`.
 
 Panics are recovered and returned as the standard JSON `500` envelope; stack traces are logged server-side. Request logs are structured (`log/slog`) and include method, path, status, duration, and request ID. The API key is never logged, and expression bodies are not logged.
 
@@ -441,11 +448,11 @@ What is covered:
   - Evaluator / `Evaluate`: all supported operations, nested parentheses, precedence, associativity, unary minus, decimals, whitespace, `sqrt`, percentages, combined expressions, negative zero; error cases for division by zero, negative sqrt, non-real powers, `0 ^ -1`, huge literals, overflow, empty/incomplete/invalid input, and unsupported syntax.
   - `FuzzEvaluate`: seed corpus runs under normal `go test`; arbitrary input must never panic, every error must be `*calculator.Error`, and every success must be finite. (Optional extended run: `go test -fuzz=FuzzEvaluate ./internal/calculator`.)
 - **Backend — HTTP layer**
-  - Config: defaults, required API key, invalid ports/rate limits, CORS origin parsing.
-  - Auth: missing/wrong/valid keys and context propagation.
-  - Rate limiter: burst, refill with an injected clock, per-key isolation, concurrency safety, middleware headers, `429` + `Retry-After`.
-  - Router/handlers: health, ping, `401`, `429`, CORS preflight/allowed/disallowed origins, `404`, `405` with `Allow`, and `Access-Control-Expose-Headers` on allowed responses.
-  - Calculate endpoint: example response and echo (including decoded JSON escapes), expression table (nested/precedence/associativity/sqrt/percent/decimals/whitespace), auth, shared rate-limit bucket, CORS on success and error responses (including `400`, `413`, and `415`), malformed/missing/null/empty requests, unknown fields, trailing data, JSON field matching (case-insensitive/repeated keys), content types (`415`), 16 KiB body limit (`413`) including malformed oversized and unknown-length bodies plus the exact 16,384-byte boundary, deep nesting (2,000 parentheses/unary minuses, 200 sqrt), expression error mapping (syntax/domain/div-zero/overflow), `405` with `Allow: POST`, extension-method (`BREW`) behavior, and no negative-zero output.
+  - Config: defaults (`CALCULATOR_API_KEY` required, 60 requests / 1m, port 8080, CORS origins), custom values, invalid ports/rate requests/intervals, old env names ignored, CORS origin parsing.
+  - Auth: missing/wrong/valid keys on both `/api/v1/ping` and `/api/v1/calculate`; context propagation; key never logged; unauthenticated requests consume no rate-limit quota; health is public.
+  - Rate limiter: capacity/refill with an injected clock, per-client-IP isolation, same-IP-different-port sharing, IPv6, idle-entry cleanup, concurrency safety, middleware headers, `429` + `Retry-After`, and the 60-requests-per-minute default.
+  - Router/handlers: health, ping, `401`, `429`, CORS preflight/allowed/disallowed origins, `404`, `405` with `Allow`, and `Access-Control-Expose-Headers` on allowed responses; per-IP quota shared across ping/calculate; `/healthz` exempt while a client IP is exhausted.
+  - Calculate endpoint: example response and echo (including decoded JSON escapes), expression table (nested/precedence/associativity/sqrt/percent/decimals/whitespace), auth, shared per-IP quota, CORS on success and error responses (including `400`, `413`, and `415`), malformed/missing/null/empty requests, unknown fields, trailing data, JSON field matching (case-insensitive/repeated keys), content types (`415`), 16 KiB body limit (`413`) including malformed oversized and unknown-length bodies plus the exact 16,384-byte boundary, deep nesting (2,000 parentheses/unary minuses, 200 sqrt), expression error mapping (syntax/domain/div-zero/overflow), `405` with `Allow: POST`, extension-method (`BREW`) behavior, and no negative-zero output.
   - Middleware: panic recovery as JSON `500` (including CORS headers when the origin is allowed), request IDs, and structured request logging that never records API keys.
 - **Frontend (Vitest + React Testing Library)**
   - API client: URLs, `X-API-Key` only on protected calls, error-envelope mapping, non-JSON/network/missing-key handling.
@@ -456,7 +463,7 @@ What is covered:
 
 Implemented:
 
-- Foundation: repository tooling, layered Go API (auth, rate limiting, CORS, logging, recovery, graceful shutdown), React + TypeScript + Vite + Tailwind status page, and test setup for both apps.
+- Foundation: repository tooling, layered Go API (API-key auth via `CALCULATOR_API_KEY`, per-client-IP token-bucket rate limiting with idle cleanup, CORS, logging, recovery, graceful shutdown), React + TypeScript + Vite + Tailwind status page, and test setup for both apps.
 - Backend expression engine: hand-written tokenizer, recursive-descent parser, AST evaluator, and typed errors with `float64` semantics.
 - `POST /api/v1/calculate` with JSON validation, body limit, content-type handling, consistent error envelopes/status codes, and comprehensive handler test coverage (including malformed/oversized bodies, extension methods, deep nesting, and CORS on errors).
 - README, Makefile, env examples, and API documentation.
@@ -471,11 +478,11 @@ Suggested next milestone: wire the frontend to `POST /api/v1/calculate` (typed c
 
 ## Security notes
 
-- **The frontend API key is not secret.** `VITE_API_KEY` is compiled into the browser bundle, so anyone can read it. This is acceptable for a local technical assignment/demo but not for production; a real deployment would keep the key server-side behind a backend-for-frontend or reverse proxy, or use per-user sessions instead of a shared key.
-- The example key in `.env.example` (`dev-api-key-change-me`) is a local development placeholder. Use a long random value anywhere the server is reachable by others, and never commit `.env` files.
+- **API key handling.** The expected key is read at startup from `CALCULATOR_API_KEY` only; it has no default and is never hardcoded in the source. The server refuses to start if it is missing or blank. Clients send it in `X-API-Key`; comparison is constant-time over SHA-256 digests, missing and invalid keys return the same `401`, and key values are never written to logs (request logs record only method, path, status, timing, request ID, and remote address). Keep `backend/.env` out of version control and use a long random key anywhere the server is reachable by others.
+- **The frontend API key is not secret.** `VITE_API_KEY` (which must match `CALCULATOR_API_KEY`) is compiled into the browser bundle, so anyone can read it. This is acceptable for a local technical assignment/demo but not for production; a real deployment would keep the key server-side behind a backend-for-frontend or reverse proxy, or use per-user sessions instead of a shared key.
 - **Expression evaluation is not code execution.** Expressions are parsed by a small recursive-descent parser and evaluated over a float64 AST; there is no `eval`, shell, template expansion, or reflection. Request bodies for `/api/v1/calculate` are capped at 16 KiB and must be a single JSON object with a string `expression`; unknown fields and trailing data are rejected (field-name matching follows Go's `encoding/json`, as noted in the API reference).
-- **Resource bounds:** the body limit bounds expression size; there is no separate token/AST size limit, and recursion depth follows expression nesting within that byte cap. Rate limiting bounds authenticated request volume. If the API is exposed to untrusted clients, add an edge/IP-based limit as well.
-- Rate limiting is per API key and in process memory. It protects the API from overuse by authenticated clients but does not persist across restarts or coordinate across instances. Because authentication runs before rate limiting, invalid-key attempts return `401` without consuming quota; an internet-facing deployment should add IP-based edge rate limiting or a gateway in front to slow credential guessing.
+- **Resource bounds:** the body limit bounds expression size; there is no separate token/AST size limit, and recursion depth follows expression nesting within that byte cap. Rate limiting bounds authenticated request volume per client IP. If the API is exposed to untrusted clients, add an edge limit as well.
+- **Rate-limit scope and memory.** Rate limiting is per client IP in process memory (direct `RemoteAddr`, `X-Forwarded-For` is not trusted). It does not persist across restarts or coordinate across instances. Idle client entries are pruned once they have been idle for a full refill interval, but cleanup is opportunistic (it runs on request activity, at most once per minute), so a burst of many distinct source addresses — for example IPv6 rotation — can grow the map within a sweep window; use an edge limiter or hard cap in front if that matters. Because authentication runs before rate limiting, invalid-key attempts return `401` without consuming quota; an internet-facing deployment should add edge/gateway rate limiting to slow credential guessing. Clients behind the same NAT share an IP and therefore a quota; behind a reverse proxy all requests appear to come from the proxy's IP, so apply per-client limiting at the proxy/edge or adjust deployment topology. The server speaks plain HTTP locally; terminate TLS at a reverse proxy on untrusted networks.
 - Error responses include only stable codes, user-facing messages, and character positions for expression errors; internal details and stack traces are logged, never returned.
 - CORS is an explicit allowlist of exact origins; avoid `*` outside local experimentation.
 - The API binds all interfaces on `PORT`; there is no separate bind-host setting yet. On an untrusted network, firewall the port or front the API with a reverse proxy, and terminate TLS there — the server itself speaks plain HTTP (appropriate for local development).
@@ -487,10 +494,10 @@ Suggested next milestone: wire the frontend to `POST /api/v1/calculate` (typed c
 | `go: command not found` | Install Go 1.24+ (`brew install go` on macOS) and reopen your terminal. |
 | Vite fails with an unsupported Node version | `nvm use` (uses `.nvmrc` → Node 24) or install Node 24.15+ / Node 22.22.2+. |
 | Vite exits because port 5173 is in use | Stop the process using it (`lsof -i :5173`) or run `cd frontend && npm run dev -- --port 5174`; then add that origin to `CORS_ALLOWED_ORIGINS` and restart the backend. |
-| Backend exits with a missing `API_KEY` error | Copy `backend/.env.example` to `backend/.env`, then run `make dev-backend` (or source `backend/.env` before `go run`, since the binary does not load `.env` itself). |
-| API key rejected in the UI | Make `frontend/.env`'s `VITE_API_KEY` match `backend/.env`'s `API_KEY`, then restart Vite (Vite reads env at startup) and the backend. |
+| Backend exits with a missing `CALCULATOR_API_KEY` error | Copy `backend/.env.example` to `backend/.env` (the example includes a dev key), then run `make dev-backend` (or source `backend/.env` before `go run`, since the binary does not load `.env` itself). Old `API_KEY` variables are ignored. |
+| API key rejected in the UI | Make `frontend/.env`'s `VITE_API_KEY` match `backend/.env`'s `CALCULATOR_API_KEY`, then restart Vite (Vite reads env at startup) and the backend. |
 | Browser reports a CORS error | The page origin (`http://localhost:5173`) must be listed in `CORS_ALLOWED_ORIGINS`; restart the backend after changing it. |
 | Port 8080 is in use | Set `PORT` in `backend/.env` and `VITE_API_BASE_URL` in `frontend/.env` to the new port, then restart both. |
-| Rate limit hit while testing | Wait for the bucket to refill (`RATE_LIMIT_RPS`) or raise `RATE_LIMIT_RPS`/`RATE_LIMIT_BURST` and restart the backend. |
+| Rate limit hit while testing | Wait for the current client IP's bucket to refill (`RATE_LIMIT_REQUESTS` per `RATE_LIMIT_INTERVAL`, default 60 per minute) or raise those values and restart the backend. Behind a shared IP/proxy, other clients may be consuming the same bucket; see [Rate limiting](#rate-limiting). |
 | `POST /api/v1/calculate` returns `400` | Read `error.code` and `error.message`: `invalid_expression` is syntax, `division_by_zero` / `domain_error` / `numeric_overflow` are evaluation limits, `invalid_request` is JSON/field shape. See [Error format](#error-format). |
 | `POST /api/v1/calculate` returns `415` or `413` | Send `Content-Type: application/json` (or omit it) and keep the JSON body under 16 KiB. |

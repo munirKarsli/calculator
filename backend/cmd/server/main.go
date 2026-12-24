@@ -43,7 +43,7 @@ func run() error {
 
 	router := httpapi.NewRouter(httpapi.Options{
 		APIKey:         cfg.APIKey,
-		Limiter:        ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
+		Limiter:        ratelimit.New(cfg.RateLimitRequests, cfg.RateLimitInterval),
 		AllowedOrigins: cfg.CORSAllowedOrigins,
 		Logger:         logger,
 	})
@@ -65,8 +65,8 @@ func run() error {
 
 	logger.Info("server listening",
 		"addr", ln.Addr().String(),
-		"rate_limit_rps", cfg.RateLimitRPS,
-		"rate_limit_burst", cfg.RateLimitBurst,
+		"rate_limit_requests", cfg.RateLimitRequests,
+		"rate_limit_interval", cfg.RateLimitInterval.String(),
 		"cors_allowed_origins", cfg.CORSAllowedOrigins,
 	)
 

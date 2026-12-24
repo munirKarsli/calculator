@@ -15,7 +15,10 @@ import (
 	"github.com/munirkarsli/calculator/backend/internal/ratelimit"
 )
 
-const testAPIKey = "test-api-key"
+const (
+	testAPIKey        = "test-api-key"
+	defaultRemoteAddr = "192.0.2.1:1234"
+)
 
 var testOrigins = []string{"http://localhost:5173", "http://127.0.0.1:5173"}
 
@@ -49,17 +52,17 @@ type testEnv struct {
 	logs    *bytes.Buffer
 }
 
-// newTestEnv builds a router whose token bucket refills at rps with the given
-// burst, backed by a fake clock. Optional mutators can override router options
-// such as AllowedOrigins before the router is built.
-func newTestEnv(t *testing.T, rps float64, burst int, mutate ...func(*Options)) *testEnv {
+// newTestEnv builds a router whose per-client-IP token bucket allows limit
+// requests per interval, backed by a fake clock. Optional mutators can override
+// router options such as AllowedOrigins before the router is built.
+func newTestEnv(t *testing.T, limit int, interval time.Duration, mutate ...func(*Options)) *testEnv {
 	t.Helper()
 
 	clock := newFakeClock()
 	logs := &bytes.Buffer{}
 	opts := Options{
 		APIKey:         testAPIKey,
-		Limiter:        ratelimit.New(rps, burst, ratelimit.WithClock(clock.Now)),
+		Limiter:        ratelimit.New(limit, interval, ratelimit.WithClock(clock.Now)),
 		AllowedOrigins: append([]string(nil), testOrigins...),
 		Logger:         slog.New(slog.NewJSONHandler(logs, nil)),
 	}
@@ -69,9 +72,17 @@ func newTestEnv(t *testing.T, rps float64, burst int, mutate ...func(*Options)) 
 	return &testEnv{handler: NewRouter(opts), clock: clock, logs: logs}
 }
 
-// doRequest serves one request through h and returns the recorded response.
+// doRequest serves one request through h from the default test client IP and
+// returns the recorded response.
 func doRequest(h http.Handler, method, target string, headers map[string]string) *httptest.ResponseRecorder {
+	return doRequestFrom(h, method, target, defaultRemoteAddr, headers)
+}
+
+// doRequestFrom serves one request through h from remoteAddr and returns the
+// recorded response.
+func doRequestFrom(h http.Handler, method, target, remoteAddr string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, nil)
+	req.RemoteAddr = remoteAddr
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
@@ -80,10 +91,17 @@ func doRequest(h http.Handler, method, target string, headers map[string]string)
 	return rec
 }
 
-// doRequestWithBody serves one request with a body through h and returns the
-// recorded response.
+// doRequestWithBody serves one request with a body through h from the default
+// test client IP and returns the recorded response.
 func doRequestWithBody(h http.Handler, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
+	return doRequestWithBodyFrom(h, method, target, defaultRemoteAddr, body, headers)
+}
+
+// doRequestWithBodyFrom serves one request with a body through h from
+// remoteAddr and returns the recorded response.
+func doRequestWithBodyFrom(h http.Handler, method, target, remoteAddr, body string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.RemoteAddr = remoteAddr
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}

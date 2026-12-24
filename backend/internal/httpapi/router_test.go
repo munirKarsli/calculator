@@ -2,17 +2,15 @@ package httpapi
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/munirkarsli/calculator/backend/internal/auth"
 	"github.com/munirkarsli/calculator/backend/internal/httpjson"
 	"github.com/munirkarsli/calculator/backend/internal/ratelimit"
 )
 
 func TestHealthz(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	env := newTestEnv(t, 10, time.Minute)
 
 	t.Run("public and not rate limited", func(t *testing.T) {
 		rec := doRequest(env.handler, http.MethodGet, "/healthz", nil)
@@ -37,7 +35,8 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestPingAuth(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	// Limit 2 so the valid request's rate-limit headers are observable.
+	env := newTestEnv(t, 2, time.Minute)
 
 	invalid := []struct {
 		name    string
@@ -89,8 +88,9 @@ func TestPingAuth(t *testing.T) {
 }
 
 func TestPingRateLimit(t *testing.T) {
-	// Burst of 2, refilling one token every 2 seconds.
-	env := newTestEnv(t, 0.5, 2)
+	// Limit of 2 requests per 4 seconds: capacity 2, refilling one token every
+	// 2 seconds.
+	env := newTestEnv(t, 2, 4*time.Second)
 	const origin = "http://localhost:5173"
 	headers := map[string]string{"X-API-Key": testAPIKey, "Origin": origin}
 
@@ -161,7 +161,7 @@ func TestPingRateLimit(t *testing.T) {
 }
 
 func TestCORSPreflight(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	env := newTestEnv(t, 10, time.Minute)
 
 	for _, origin := range testOrigins {
 		t.Run(origin, func(t *testing.T) {
@@ -198,7 +198,7 @@ func TestCORSPreflight(t *testing.T) {
 }
 
 func TestCORSActualRequestAllowed(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	env := newTestEnv(t, 10, time.Minute)
 	const origin = "http://localhost:5173"
 
 	t.Run("public route", func(t *testing.T) {
@@ -233,7 +233,7 @@ func TestCORSActualRequestAllowed(t *testing.T) {
 }
 
 func TestCORSDisallowedOrigin(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	env := newTestEnv(t, 10, time.Minute)
 	const evil = "https://evil.example"
 
 	t.Run("actual request is processed without CORS headers", func(t *testing.T) {
@@ -270,7 +270,7 @@ func TestCORSDisallowedOrigin(t *testing.T) {
 }
 
 func TestCORSWildcardOrigin(t *testing.T) {
-	env := newTestEnv(t, 1, 2, func(o *Options) {
+	env := newTestEnv(t, 10, time.Minute, func(o *Options) {
 		o.AllowedOrigins = []string{"*"}
 	})
 	const origin = "https://any.example"
@@ -297,7 +297,7 @@ func TestCORSWildcardOrigin(t *testing.T) {
 }
 
 func TestNotFound(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	env := newTestEnv(t, 10, time.Minute)
 	const wantBody = `{"error":{"code":"not_found","message":"Resource not found"}}`
 
 	t.Run("unknown path", func(t *testing.T) {
@@ -328,7 +328,7 @@ func TestNotFound(t *testing.T) {
 }
 
 func TestMethodNotAllowed(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	env := newTestEnv(t, 10, time.Minute)
 	const wantBody = `{"error":{"code":"method_not_allowed","message":"Method not allowed"}}`
 
 	t.Run("public route wrong method", func(t *testing.T) {
@@ -376,18 +376,6 @@ func TestMethodNotAllowed(t *testing.T) {
 			t.Errorf("Allow = %q, want %q", got, "GET")
 		}
 	})
-}
-
-func TestRateLimitKeyUsesAuthContext(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil)
-	if got := rateLimitKey(req); got != "" {
-		t.Errorf("rateLimitKey(no auth context) = %q, want empty fallback", got)
-	}
-
-	req = req.WithContext(auth.WithAPIKey(req.Context(), "key-123"))
-	if got := rateLimitKey(req); got != "key-123" {
-		t.Errorf("rateLimitKey(auth context) = %q, want %q", got, "key-123")
-	}
 }
 
 func TestNewRouterRequiresLimiter(t *testing.T) {

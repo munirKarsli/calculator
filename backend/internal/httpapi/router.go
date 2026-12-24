@@ -38,8 +38,8 @@ type Options struct {
 //
 //	RequestID -> request logging -> CORS -> panic recovery -> routes
 //
-// Routes under /api/v1 additionally run API key authentication before rate
-// limiting. GET /healthz is public and exempt from rate limiting. The
+// Routes under /api/v1 additionally run API key authentication before per-
+// client-IP rate limiting. GET /healthz is public and exempt from both. The
 // calculator endpoint is POST /api/v1/calculate; GET /api/v1/ping is a
 // protected connectivity probe.
 func NewRouter(opts Options) http.Handler {
@@ -68,10 +68,11 @@ func NewRouter(opts Options) http.Handler {
 
 	r.Route("/api/v1", func(r chi.Router) {
 		// Auth runs before rate limiting: only authenticated requests are
-		// charged against a bucket, and buckets are keyed by the API key.
+		// charged against a bucket. Buckets are keyed by the direct client IP
+		// (ratelimit.ClientIP), so each client gets an independent quota.
 		r.Use(
 			auth.Middleware(opts.APIKey),
-			opts.Limiter.Middleware(rateLimitKey),
+			opts.Limiter.Middleware(ratelimit.ClientIP),
 		)
 		r.Get("/ping", handlePing)
 		r.Post("/calculate", handleCalculate(logger))
@@ -83,14 +84,6 @@ func NewRouter(opts Options) http.Handler {
 	recordAllowedMethods(r, allowedMethods)
 
 	return r
-}
-
-// rateLimitKey keys rate limit buckets by the authenticated API key. The auth
-// middleware always runs first on protected routes; returning "" falls back to
-// the limiter's shared bucket if a request ever reaches the limiter unauthed.
-func rateLimitKey(r *http.Request) string {
-	key, _ := auth.APIKeyFromContext(r.Context())
-	return key
 }
 
 // notFoundHandler writes the JSON 404 envelope.

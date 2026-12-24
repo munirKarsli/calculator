@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/munirkarsli/calculator/backend/internal/httpjson"
 )
@@ -85,7 +86,7 @@ func TestRecovererWithCORSHeaders(t *testing.T) {
 }
 
 func TestRequestIDAndRequestLogging(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	env := newTestEnv(t, 10, time.Minute)
 
 	// 1. Incoming request IDs are preserved and echoed on the response.
 	rec := doRequest(env.handler, http.MethodGet, "/healthz", map[string]string{"X-Request-Id": "req-123"})
@@ -173,7 +174,7 @@ func TestRequestLoggerRecordsImplicitStatus(t *testing.T) {
 }
 
 func TestCORSRejectsPartialOriginMatch(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	env := newTestEnv(t, 10, time.Minute)
 
 	// Origins are matched exactly, never by prefix or substring.
 	for _, origin := range []string{
@@ -191,7 +192,7 @@ func TestCORSRejectsPartialOriginMatch(t *testing.T) {
 }
 
 func TestCORSPreflightRequiresAccessControlRequestMethod(t *testing.T) {
-	env := newTestEnv(t, 1, 2)
+	env := newTestEnv(t, 10, time.Minute)
 	const origin = "http://localhost:5173"
 
 	// OPTIONS + Origin alone is not a preflight: it is processed as a normal

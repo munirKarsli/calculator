@@ -95,7 +95,7 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder, wantStatus in
 }
 
 func TestCalculateExampleResponse(t *testing.T) {
-	env := newTestEnv(t, 5, 10)
+	env := newTestEnv(t, 10, time.Minute)
 
 	rec := postCalculate(env, `{"expression":"(5 + 3) * (10 - 2) / 4"}`, nil)
 
@@ -113,8 +113,8 @@ func TestCalculateExampleResponse(t *testing.T) {
 }
 
 func TestCalculateExpressions(t *testing.T) {
-	// A large bucket keeps the table focused on arithmetic, not rate limiting.
-	env := newTestEnv(t, 1000, 1000)
+	// A large limit keeps the table focused on arithmetic, not rate limiting.
+	env := newTestEnv(t, 1000, time.Minute)
 
 	tests := []struct {
 		name       string
@@ -194,7 +194,7 @@ func TestCalculateExpressions(t *testing.T) {
 }
 
 func TestCalculateNormalizesNegativeZero(t *testing.T) {
-	env := newTestEnv(t, 100, 100)
+	env := newTestEnv(t, 100, time.Minute)
 
 	for _, expression := range []string{"-0", "0 * -1", "-(0)", "sqrt(-0)"} {
 		t.Run(expression, func(t *testing.T) {
@@ -216,7 +216,7 @@ func TestCalculateNormalizesNegativeZero(t *testing.T) {
 
 func TestCalculateAuth(t *testing.T) {
 	// Burst is 1: rejected requests must not consume the single token.
-	env := newTestEnv(t, 1, 1)
+	env := newTestEnv(t, 1, time.Minute)
 	body := calculateBody(t, "1 + 1")
 
 	t.Run("missing key is unauthorized before parsing", func(t *testing.T) {
@@ -259,7 +259,7 @@ func TestCalculateAuth(t *testing.T) {
 
 func TestCalculateRateLimited(t *testing.T) {
 	// One token, refilling every 2 seconds. Burst is 1.
-	env := newTestEnv(t, 0.5, 1)
+	env := newTestEnv(t, 1, 2*time.Second)
 	body := calculateBody(t, "1 + 1")
 
 	if rec := postCalculate(env, body, nil); rec.Code != http.StatusOK {
@@ -287,7 +287,7 @@ func TestCalculateRateLimited(t *testing.T) {
 		decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
 	})
 
-	t.Run("ping shares the protected route bucket", func(t *testing.T) {
+	t.Run("ping shares the client IP quota", func(t *testing.T) {
 		rec := doRequest(env.handler, http.MethodGet, "/api/v1/ping", map[string]string{"X-API-Key": testAPIKey})
 		decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
 	})
@@ -303,7 +303,7 @@ func TestCalculateRateLimited(t *testing.T) {
 }
 
 func TestCalculateCORS(t *testing.T) {
-	env := newTestEnv(t, 5, 10)
+	env := newTestEnv(t, 10, time.Minute)
 	const origin = "http://localhost:5173"
 
 	t.Run("preflight allows POST with JSON and API key headers", func(t *testing.T) {
@@ -368,7 +368,7 @@ func TestCalculateCORS(t *testing.T) {
 }
 
 func TestCalculateRequestValidation(t *testing.T) {
-	env := newTestEnv(t, 1000, 1000)
+	env := newTestEnv(t, 1000, time.Minute)
 
 	tests := []struct {
 		name        string
@@ -472,7 +472,7 @@ func TestCalculateRequestValidation(t *testing.T) {
 }
 
 func TestCalculateAcceptsWhitespaceAroundJSON(t *testing.T) {
-	env := newTestEnv(t, 10, 10)
+	env := newTestEnv(t, 10, time.Minute)
 
 	rec := postCalculate(env, "  {\"expression\":\"1 + 1\"}\n", nil)
 	got := decodeCalculateSuccess(t, rec)
@@ -482,7 +482,7 @@ func TestCalculateAcceptsWhitespaceAroundJSON(t *testing.T) {
 }
 
 func TestCalculateContentType(t *testing.T) {
-	env := newTestEnv(t, 100, 100)
+	env := newTestEnv(t, 100, time.Minute)
 	body := calculateBody(t, "1 + 1")
 
 	tests := []struct {
@@ -557,7 +557,7 @@ func calculateBodyOfExactSize(t *testing.T, size int) (expression, body string) 
 }
 
 func TestCalculateBodySizeLimit(t *testing.T) {
-	env := newTestEnv(t, 1000, 1000)
+	env := newTestEnv(t, 1000, time.Minute)
 
 	t.Run("oversized valid JSON with declared length returns 413", func(t *testing.T) {
 		body := calculateBody(t, strings.Repeat("9", maxCalculateBodyBytes))
@@ -605,7 +605,7 @@ func TestCalculateBodySizeLimit(t *testing.T) {
 }
 
 func TestCalculateExpressionErrors(t *testing.T) {
-	env := newTestEnv(t, 1000, 1000)
+	env := newTestEnv(t, 1000, time.Minute)
 
 	tests := []struct {
 		name           string
@@ -668,7 +668,7 @@ func TestCalculateExpressionErrors(t *testing.T) {
 }
 
 func TestCalculateMethodNotAllowed(t *testing.T) {
-	env := newTestEnv(t, 20, 20)
+	env := newTestEnv(t, 20, time.Minute)
 
 	t.Run("GET with valid key returns 405 and Allow POST", func(t *testing.T) {
 		rec := doRequest(env.handler, http.MethodGet, calculatePath, map[string]string{"X-API-Key": testAPIKey})
@@ -701,7 +701,7 @@ func TestCalculateMethodNotAllowed(t *testing.T) {
 // and no rate-limit headers are set. The Allow header is still present for
 // known paths via the router's path fallback. README documents this exception.
 func TestCalculateExtensionMethods(t *testing.T) {
-	env := newTestEnv(t, 5, 10)
+	env := newTestEnv(t, 10, time.Minute)
 
 	t.Run("extension method on calculate is 405 without auth or rate headers", func(t *testing.T) {
 		rec := doRequest(env.handler, "BREW", calculatePath, nil)
@@ -735,7 +735,7 @@ func TestCalculateExtensionMethods(t *testing.T) {
 }
 
 func TestCalculateDeepNesting(t *testing.T) {
-	env := newTestEnv(t, 100, 100)
+	env := newTestEnv(t, 100, time.Minute)
 
 	tests := []struct {
 		name       string
@@ -759,7 +759,7 @@ func TestCalculateDeepNesting(t *testing.T) {
 }
 
 func TestCalculateEchoesDecodedExpression(t *testing.T) {
-	env := newTestEnv(t, 10, 10)
+	env := newTestEnv(t, 10, time.Minute)
 
 	// JSON escapes are decoded before evaluation and echo: \u002b is "+".
 	rec := postCalculate(env, `{"expression":"1\u002b1"}`, nil)
@@ -776,7 +776,7 @@ func TestCalculateEchoesDecodedExpression(t *testing.T) {
 // field names match case-insensitively and repeated keys use the last value.
 // Clients should send the exact lowercase "expression" field.
 func TestCalculateJSONFieldMatching(t *testing.T) {
-	env := newTestEnv(t, 10, 10)
+	env := newTestEnv(t, 10, time.Minute)
 
 	tests := []struct {
 		name       string
