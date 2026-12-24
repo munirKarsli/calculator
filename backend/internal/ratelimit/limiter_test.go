@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -604,6 +605,30 @@ func TestAllowWithinEpsilonOfRefill(t *testing.T) {
 	// The bucket is now empty: the next request is denied.
 	if d := l.Allow("client"); d.Allowed {
 		t.Error("request after consuming the epsilon-refilled token: Allowed = true, want false")
+	}
+}
+
+// TestAllowVeryLongIntervalRetryAfterDoesNotOverflow covers limit 1 with an
+// interval near the maximum time.Duration. The raw wait reaches 2^63 ns, which
+// is out of int64 range; the limiter must clamp it to the maximum duration
+// instead of relying on implementation-defined float-to-int conversion.
+func TestAllowVeryLongIntervalRetryAfterDoesNotOverflow(t *testing.T) {
+	clock := newFakeClock()
+	interval := time.Duration(math.MaxInt64)
+	l := newTestLimiter(clock, 1, interval)
+
+	if !l.Allow("client").Allowed {
+		t.Fatal("initial request denied, want allowed")
+	}
+	d := l.Allow("client")
+	if d.Allowed {
+		t.Fatal("second request allowed, want denied")
+	}
+	if d.RetryAfter != interval {
+		t.Errorf("RetryAfter = %v, want clamped %v", d.RetryAfter, interval)
+	}
+	if got := d.RetryAfterSeconds(); got < 2 {
+		t.Errorf("RetryAfterSeconds() = %d, want a value derived from the long interval", got)
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -343,4 +345,182 @@ func TestAuthRunsBeforeRateLimit(t *testing.T) {
 	decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
 	rec = postCalculateFrom(t, env, remote, "1 + 1", nil)
 	decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
+}
+
+// TestRateLimitExemptions proves that /healthz and CORS preflight requests are
+// not merely missing rate-limit headers: they never touch the token bucket, so
+// a client with a single-token quota can still make a full protected request
+// afterwards.
+func TestRateLimitExemptions(t *testing.T) {
+	t.Run("health does not consume quota", func(t *testing.T) {
+		env := newTestEnv(t, 1, time.Minute)
+		for i := 0; i < 5; i++ {
+			rec := doRequest(env.handler, http.MethodGet, "/healthz", nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("health request %d: status = %d, want 200", i+1, rec.Code)
+			}
+			if got := rec.Header().Get(ratelimit.LimitHeader); got != "" {
+				t.Errorf("health request %d: %s = %q, want empty", i+1, ratelimit.LimitHeader, got)
+			}
+		}
+
+		rec := doRequest(env.handler, http.MethodGet, "/api/v1/ping", map[string]string{"X-API-Key": testAPIKey})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("ping after health calls: status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "0" {
+			t.Errorf("ping after health calls: %s = %q, want %q (token was intact)", ratelimit.RemainingHeader, got, "0")
+		}
+	})
+
+	t.Run("preflight does not consume quota", func(t *testing.T) {
+		env := newTestEnv(t, 1, time.Minute)
+		rec := doRequest(env.handler, http.MethodOptions, calculatePath, map[string]string{
+			"Origin":                        "http://localhost:5173",
+			"Access-Control-Request-Method": "POST",
+		})
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("preflight status = %d, want 204", rec.Code)
+		}
+
+		rec = postCalculate(env, calculateBody(t, "1 + 1"), nil)
+		got := decodeCalculateSuccess(t, rec)
+		if got.Result != 2 {
+			t.Errorf("result = %v, want 2", got.Result)
+		}
+		if h := rec.Header().Get(ratelimit.RemainingHeader); h != "0" {
+			t.Errorf("calculate after preflight: %s = %q, want %q (token was intact)", ratelimit.RemainingHeader, h, "0")
+		}
+	})
+}
+
+// TestConcurrentRequestsRespectPerIPLimit drives the full router from many
+// goroutines at once. With a static fake clock, each client IP must get exactly
+// its configured burst (shared across ping and calculate) and no more; the
+// other client IP must remain unaffected. It also exercises concurrent request
+// logging and verifies the API key never appears in the logs.
+func TestConcurrentRequestsRespectPerIPLimit(t *testing.T) {
+	const (
+		limit    = 5
+		perIP    = 24
+		clientA  = "203.0.113.60:4000"
+		clientB  = "203.0.113.61:4000"
+		calcBody = `{"expression":"1 + 1"}`
+	)
+
+	env := newTestEnv(t, limit, time.Minute)
+
+	type result struct {
+		client string
+		status int
+	}
+	results := make(chan result, 2*perIP)
+	var wg sync.WaitGroup
+
+	// Client A mixes ping and calculate; both routes share its bucket.
+	for i := 0; i < perIP; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			headers := map[string]string{"X-API-Key": testAPIKey, "Content-Type": "application/json"}
+			if i%2 == 0 {
+				rec := doRequestFrom(env.handler, http.MethodGet, "/api/v1/ping", clientA, headers)
+				results <- result{client: "A", status: rec.Code}
+				return
+			}
+			rec := doRequestWithBodyFrom(env.handler, http.MethodPost, calculatePath, clientA, calcBody, headers)
+			results <- result{client: "A", status: rec.Code}
+		}(i)
+	}
+
+	// Client B only calls ping, from a different IP.
+	for i := 0; i < perIP; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := doRequestFrom(env.handler, http.MethodGet, "/api/v1/ping", clientB, map[string]string{"X-API-Key": testAPIKey})
+			results <- result{client: "B", status: rec.Code}
+		}()
+	}
+
+	wg.Wait()
+	close(results)
+
+	counts := map[string]map[int]int{"A": {}, "B": {}}
+	for r := range results {
+		counts[r.client][r.status]++
+	}
+	for _, client := range []string{"A", "B"} {
+		got := counts[client]
+		if got[http.StatusOK] != limit {
+			t.Errorf("client %s: 200 count = %d, want %d", client, got[http.StatusOK], limit)
+		}
+		if got[http.StatusTooManyRequests] != perIP-limit {
+			t.Errorf("client %s: 429 count = %d, want %d", client, got[http.StatusTooManyRequests], perIP-limit)
+		}
+		if len(got) != 2 {
+			t.Errorf("client %s: unexpected status counts %v, want only 200 and 429", client, got)
+		}
+	}
+
+	// Every request produced exactly one structured log line, the JSON body of
+	// the calculate requests was never logged, and the API key never appears.
+	logs := env.logs.String()
+	if strings.Contains(logs, testAPIKey) {
+		t.Errorf("concurrent request logs contain the API key")
+	}
+	if strings.Contains(logs, "1 + 1") {
+		t.Errorf("concurrent request logs contain the request body")
+	}
+	if entries := decodeLogEntries(t, env.logs.Bytes()); len(entries) != 2*perIP {
+		t.Errorf("log entry count = %d, want %d", len(entries), 2*perIP)
+	}
+}
+
+// TestRateLimitPrecedesRoutingErrors pins the documented ordering inside the
+// protected /api/v1 group for standard HTTP methods with an exhausted bucket:
+// a valid-key client gets 429 before route resolution (so no 404/405 and no
+// Allow header), while an unauthenticated client still gets 401 before any of
+// routing or rate limiting.
+func TestRateLimitPrecedesRoutingErrors(t *testing.T) {
+	env := newTestEnv(t, 1, time.Minute)
+	auth := map[string]string{"X-API-Key": testAPIKey}
+
+	// Spend the single token.
+	if rec := doRequest(env.handler, http.MethodGet, "/api/v1/ping", auth); rec.Code != http.StatusOK {
+		t.Fatalf("priming request: status = %d, want 200", rec.Code)
+	}
+
+	requests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{name: "unknown path", method: http.MethodGet, path: "/api/v1/does-not-exist"},
+		{name: "wrong method on ping", method: http.MethodPost, path: "/api/v1/ping"},
+		{name: "wrong method on calculate", method: http.MethodGet, path: calculatePath},
+		{name: "wrong method PUT on calculate", method: http.MethodPut, path: calculatePath},
+	}
+
+	for _, tt := range requests {
+		t.Run("valid key exhausted: "+tt.name, func(t *testing.T) {
+			rec := doRequest(env.handler, tt.method, tt.path, auth)
+			decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
+			// Rate limiting short-circuits before routing, so no Allow header.
+			if got := rec.Header().Get("Allow"); got != "" {
+				t.Errorf("Allow = %q on 429, want empty (routing not reached)", got)
+			}
+		})
+
+		t.Run("missing key: "+tt.name, func(t *testing.T) {
+			rec := doRequest(env.handler, tt.method, tt.path, nil)
+			decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+			if got := rec.Header().Get(ratelimit.LimitHeader); got != "" {
+				t.Errorf("%s = %q on 401, want empty", ratelimit.LimitHeader, got)
+			}
+			if got := rec.Header().Get("Allow"); got != "" {
+				t.Errorf("Allow = %q on 401, want empty", got)
+			}
+		})
+	}
 }

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +47,7 @@ func TestPingAuth(t *testing.T) {
 		{name: "empty key", headers: map[string]string{"X-API-Key": ""}},
 		{name: "wrong key", headers: map[string]string{"X-API-Key": "wrong-key"}},
 		{name: "key prefix", headers: map[string]string{"X-API-Key": "test-api"}},
+		{name: "wrong-case key value", headers: map[string]string{"X-API-Key": strings.ToUpper(testAPIKey)}},
 	}
 
 	var firstBody string
@@ -387,4 +389,154 @@ func TestNewRouterRequiresLimiter(t *testing.T) {
 	if !panicked {
 		t.Fatal("NewRouter without a Limiter did not panic")
 	}
+}
+
+// TestPingAuthHeaderCasing verifies HTTP header-name case-insensitivity: header
+// values are read through net/http, which canonicalizes wire header names, so
+// clients may send any casing; key values themselves remain case-sensitive.
+func TestPingAuthHeaderCasing(t *testing.T) {
+	env := newTestEnv(t, 10, time.Minute)
+
+	for _, name := range []string{"x-api-key", "X-Api-Key", "X-API-KEY"} {
+		t.Run(name, func(t *testing.T) {
+			rec := doRequest(env.handler, http.MethodGet, "/api/v1/ping", map[string]string{name: testAPIKey})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+			}
+			wantJSONBody(t, rec, `{"message":"pong"}`)
+		})
+	}
+}
+
+// TestEmptyConfiguredAPIKeyFailsClosed documents the router-level defense in
+// depth: an empty configured key rejects every protected request even if a
+// caller sends an empty or arbitrary key. Config validation prevents this in
+// production; health remains public.
+func TestEmptyConfiguredAPIKeyFailsClosed(t *testing.T) {
+	env := newTestEnv(t, 10, time.Minute, func(o *Options) { o.APIKey = "" })
+
+	t.Run("ping rejects any key", func(t *testing.T) {
+		for _, headers := range []map[string]string{nil, {"X-API-Key": ""}, {"X-API-Key": "anything"}} {
+			rec := doRequest(env.handler, http.MethodGet, "/api/v1/ping", headers)
+			decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+			if got := rec.Header().Get(ratelimit.LimitHeader); got != "" {
+				t.Errorf("%s = %q on 401, want empty", ratelimit.LimitHeader, got)
+			}
+		}
+	})
+
+	t.Run("calculate rejects any key", func(t *testing.T) {
+		for _, headers := range []map[string]string{
+			{"Content-Type": "application/json"},
+			{"Content-Type": "application/json", "X-API-Key": ""},
+			{"Content-Type": "application/json", "X-API-Key": "anything"},
+		} {
+			rec := doRequestWithBody(env.handler, http.MethodPost, calculatePath, calculateBody(t, "1 + 1"), headers)
+			decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+		}
+	})
+
+	t.Run("health remains public", func(t *testing.T) {
+		rec := doRequest(env.handler, http.MethodGet, "/healthz", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+		}
+		wantJSONBody(t, rec, `{"status":"ok"}`)
+	})
+}
+
+// TestProtectedMethodHandling pins how standard methods other than a route's
+// own method behave under the protected /api/v1 group: auth and rate limiting
+// run before method resolution, so a valid key gets a 405 JSON error with the
+// correct Allow header and rate-limit headers (and consumes quota), while a
+// missing key gets 401 with no quota consumed.
+func TestProtectedMethodHandling(t *testing.T) {
+	auth := map[string]string{"X-API-Key": testAPIKey}
+
+	t.Run("HEAD without key is unauthorized", func(t *testing.T) {
+		env := newTestEnv(t, 10, time.Minute)
+		rec := doRequest(env.handler, http.MethodHead, "/api/v1/ping", nil)
+		decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+		if got := rec.Header().Get("Allow"); got != "" {
+			t.Errorf("Allow = %q on 401, want empty", got)
+		}
+	})
+
+	t.Run("HEAD with key is 405 with Allow and rate headers", func(t *testing.T) {
+		env := newTestEnv(t, 2, time.Minute)
+		rec := doRequest(env.handler, http.MethodHead, "/api/v1/ping", auth)
+		decodeError(t, rec, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+		if got := rec.Header().Get("Allow"); got != "GET" {
+			t.Errorf("Allow = %q, want %q", got, "GET")
+		}
+		if got := rec.Header().Get(ratelimit.LimitHeader); got != "2" {
+			t.Errorf("%s = %q, want %q", ratelimit.LimitHeader, got, "2")
+		}
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "1" {
+			t.Errorf("%s = %q, want %q", ratelimit.RemainingHeader, got, "1")
+		}
+	})
+
+	t.Run("OPTIONS with key is 405 with Allow POST", func(t *testing.T) {
+		env := newTestEnv(t, 2, time.Minute)
+		rec := doRequest(env.handler, http.MethodOptions, calculatePath, auth)
+		decodeError(t, rec, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+		if got := rec.Header().Get("Allow"); got != "POST" {
+			t.Errorf("Allow = %q, want %q", got, "POST")
+		}
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "1" {
+			t.Errorf("%s = %q, want %q", ratelimit.RemainingHeader, got, "1")
+		}
+	})
+
+	t.Run("PUT calculate with key is 405 with Allow POST and rate headers", func(t *testing.T) {
+		env := newTestEnv(t, 2, time.Minute)
+		rec := doRequest(env.handler, http.MethodPut, calculatePath, auth)
+		decodeError(t, rec, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+		if got := rec.Header().Get("Allow"); got != "POST" {
+			t.Errorf("Allow = %q, want %q", got, "POST")
+		}
+		if got := rec.Header().Get(ratelimit.LimitHeader); got != "2" {
+			t.Errorf("%s = %q, want %q", ratelimit.LimitHeader, got, "2")
+		}
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "1" {
+			t.Errorf("%s = %q, want %q", ratelimit.RemainingHeader, got, "1")
+		}
+	})
+
+	t.Run("DELETE calculate with key is 405 with Allow POST", func(t *testing.T) {
+		env := newTestEnv(t, 2, time.Minute)
+		rec := doRequest(env.handler, http.MethodDelete, calculatePath, auth)
+		decodeError(t, rec, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+		if got := rec.Header().Get("Allow"); got != "POST" {
+			t.Errorf("Allow = %q, want %q", got, "POST")
+		}
+	})
+
+	t.Run("wrong methods consume the client quota before 405", func(t *testing.T) {
+		env := newTestEnv(t, 2, time.Minute)
+
+		rec := doRequest(env.handler, http.MethodGet, calculatePath, auth)
+		decodeError(t, rec, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+		if got := rec.Header().Get("Allow"); got != "POST" {
+			t.Errorf("GET calculate: Allow = %q, want %q", got, "POST")
+		}
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "1" {
+			t.Errorf("GET calculate: %s = %q, want %q", ratelimit.RemainingHeader, got, "1")
+		}
+
+		rec = doRequest(env.handler, http.MethodPost, "/api/v1/ping", auth)
+		decodeError(t, rec, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+		if got := rec.Header().Get("Allow"); got != "GET" {
+			t.Errorf("POST ping: Allow = %q, want %q", got, "GET")
+		}
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "0" {
+			t.Errorf("POST ping: %s = %q, want %q", ratelimit.RemainingHeader, got, "0")
+		}
+
+		// The two 405s spent the whole burst, so an otherwise valid request is
+		// now rate limited.
+		rec = doRequest(env.handler, http.MethodGet, "/api/v1/ping", auth)
+		decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
+	})
 }

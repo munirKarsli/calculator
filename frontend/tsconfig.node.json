@@ -6,6 +6,9 @@
     "types": ["node"],
     "skipLibCheck": true,
     "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitReturns": true,
+    "exactOptionalPropertyTypes": true,
 
     /* Bundler mode */
     "module": "nodenext",

@@ -7,7 +7,7 @@ import { ExpressionInput } from './ExpressionInput'
 import { CheckCircleIcon } from './Icons'
 import { Kbd } from './Kbd'
 import { Keypad } from './Keypad'
-import { ResultDisplay } from './ResultDisplay'
+import { CALCULATION_ERROR_ID, ResultDisplay } from './ResultDisplay'
 
 /** True on phones/tablets, where auto-focusing the field would pop the keyboard. */
 function prefersCoarsePointer(): boolean {
@@ -31,6 +31,12 @@ export function Calculator() {
   const { status, result, error, isCalculating, calculate, reset } = useCalculation()
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const pendingCaretRef = useRef<number | null>(null)
+
+  // Only expression-level failures mark the field itself as invalid; auth,
+  // rate-limit, network and server errors still describe the field through the
+  // alert, but they are not the user's input's fault.
+  const hasError = status === 'error' && error !== null
+  const expressionInvalid = status === 'error' && error?.inputInvalid === true
 
   // Restore the caret after a token is inserted or deleted. Runs after React
   // commits the new value so the browser does not move the caret to the end.
@@ -88,7 +94,7 @@ export function Calculator() {
     const end = input?.selectionEnd ?? expression.length
 
     if (start === 0 && end === 0) {
-      input?.focus()
+      maybeFocusInput()
       return
     }
 
@@ -167,7 +173,9 @@ export function Calculator() {
                 onSubmit={handleSubmit}
                 inputRef={inputRef}
                 autoFocus={!isCoarsePointer}
-                hasError={status === 'error'}
+                hasError={hasError}
+                invalid={expressionInvalid}
+                errorAlertId={hasError ? CALCULATION_ERROR_ID : undefined}
               />
               <div className="mt-4 border-t border-white/[0.08] pt-4">
                 <ResultDisplay

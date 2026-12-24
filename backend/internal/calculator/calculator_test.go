@@ -92,6 +92,7 @@ func TestEvaluateEmptyExpression(t *testing.T) {
 		{name: "spaces", expr: "   ", code: CodeInvalidExpression, message: "Expression is empty", pos: 0},
 		{name: "tabs and newlines", expr: "\t\n", code: CodeInvalidExpression, message: "Expression is empty", pos: 0},
 		{name: "unicode whitespace", expr: "\u00a0\u2003", code: CodeInvalidExpression, message: "Expression is empty", pos: 0},
+		{name: "near body-limit whitespace", expr: strings.Repeat(" ", 16000), code: CodeInvalidExpression, message: "Expression is empty", pos: 0},
 	})
 }
 
@@ -109,6 +110,10 @@ func TestEvaluateInvalidCharacters(t *testing.T) {
 		{name: "single quote", expr: "1 + '", code: CodeInvalidExpression, message: `Invalid character '\''`, pos: 5},
 		{name: "double quote", expr: `1 + "`, code: CodeInvalidExpression, message: `Invalid character '"'`, pos: 5},
 		{name: "control character", expr: "1 + \x01", code: CodeInvalidExpression, message: `Invalid character '\x01'`, pos: 5},
+		{name: "NUL byte", expr: "1\x002", code: CodeInvalidExpression, message: `Invalid character '\x00'`, pos: 2},
+		{name: "invalid UTF-8 byte", expr: "1 \xff 1", code: CodeInvalidExpression, message: "Invalid character '\ufffd'", pos: 3},
+		{name: "invalid UTF-8 byte alone", expr: "\xff", code: CodeInvalidExpression, message: "Invalid character '\ufffd'", pos: 1},
+		{name: "non-ASCII digit is not a number", expr: "\uff11", code: CodeInvalidExpression, message: "Invalid character '\uff11'", pos: 1},
 		{name: "later operator mix", expr: "1 + 2 & 3", code: CodeInvalidExpression, message: "Invalid character '&'", pos: 7},
 	}
 	runErrorCases(t, tests)
@@ -157,6 +162,7 @@ func TestEvaluateLiteralOverflow(t *testing.T) {
 		{name: "huge literal after spaces", expr: "  " + longLiteral, code: CodeNumericOverflow, message: msg, pos: 3},
 		{name: "huge literal after unary minus", expr: "-" + longLiteral, code: CodeNumericOverflow, message: msg, pos: 2},
 		{name: "huge fractional literal", expr: longLiteral + ".5", code: CodeNumericOverflow, message: msg, pos: 1},
+		{name: "near body-limit literal", expr: strings.Repeat("9", 16000), code: CodeNumericOverflow, message: msg, pos: 1},
 	})
 }
 
@@ -338,6 +344,19 @@ func TestEvaluateNeverReturnsNonFinite(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestEvaluateDeepNesting exercises inputs near the 16 KiB HTTP body limit to
+// confirm recursion depth and long token streams are handled without panicking
+// or exhausting the stack.
+func TestEvaluateDeepNesting(t *testing.T) {
+	runSuccessCases(t, []successCase{
+		{name: "8000 nested parentheses", expr: strings.Repeat("(", 8000) + "2 + 2" + strings.Repeat(")", 8000), want: 4},
+		{name: "16000 unary minuses", expr: strings.Repeat("-", 16000) + "5", want: 5},
+		{name: "1000 nested square roots", expr: strings.Repeat("sqrt(", 1000) + "1" + strings.Repeat(")", 1000), want: 1},
+		{name: "8000 left-associative terms", expr: strings.Repeat("1 + ", 8000) + "1", want: 8001},
+		{name: "long percent chain underflows to zero", expr: "1" + strings.Repeat("%", 400), want: 0},
+	})
 }
 
 // TestContractExamples locks the assignment's documented examples end to end.

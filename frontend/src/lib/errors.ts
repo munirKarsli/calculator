@@ -17,44 +17,85 @@ export interface CalculationErrorInfo {
   hint?: string
   code?: string
   status?: number
+  /**
+   * True only when the failure is caused by the expression the user typed
+   * (empty input, syntax, domain, overflow, too long). The UI uses this to set
+   * `aria-invalid` on the expression field; auth, rate-limit, network and
+   * server failures leave the field valid while still linking the alert as the
+   * field's description.
+   */
+  inputInvalid: boolean
 }
 
 interface ConstraintMessage {
   title: string
   hint: string
+  inputInvalid: boolean
 }
 
-/** Backend error codes that describe a problem with the expression itself. */
-const CONSTRAINT_ERRORS: Record<string, ConstraintMessage> = {
-  invalid_expression: {
-    title: 'Invalid expression',
-    hint: 'Check the syntax at the reported position — parentheses, operators, and function calls must be complete.',
-  },
-  division_by_zero: {
-    title: 'Division by zero',
-    hint: 'The divisor evaluated to zero. Change the expression so you are not dividing by zero.',
-  },
-  domain_error: {
-    title: 'Math domain error',
-    hint: 'Square roots need non-negative values, and negative bases need an integer exponent.',
-  },
-  numeric_overflow: {
-    title: 'Number too large',
-    hint: 'The result is outside the range this calculator can represent. Try smaller numbers or split the expression.',
-  },
-  invalid_request: {
-    title: 'Request rejected',
-    hint: 'Try re-entering the expression and calculating again.',
-  },
-  payload_too_large: {
-    title: 'Expression too long',
-    hint: 'Shorten the expression — the API accepts request bodies up to 16 KiB.',
-  },
-  unsupported_media_type: {
-    title: 'Unsupported request format',
-    hint: 'The app sends JSON; check that VITE_API_BASE_URL points at the calculator API.',
-  },
-}
+/**
+ * Backend error codes that describe a problem with the expression itself.
+ * A Map (not an object literal) keeps lookups safe for arbitrary server codes
+ * such as `constructor`, `toString`, or `__proto__`.
+ */
+const CONSTRAINT_ERRORS = new Map<string, ConstraintMessage>([
+  [
+    'invalid_expression',
+    {
+      title: 'Invalid expression',
+      hint: 'Check the syntax at the reported position — parentheses, operators, and function calls must be complete.',
+      inputInvalid: true,
+    },
+  ],
+  [
+    'division_by_zero',
+    {
+      title: 'Division by zero',
+      hint: 'The divisor evaluated to zero. Change the expression so you are not dividing by zero.',
+      inputInvalid: true,
+    },
+  ],
+  [
+    'domain_error',
+    {
+      title: 'Math domain error',
+      hint: 'Square roots need non-negative values, and negative bases need an integer exponent.',
+      inputInvalid: true,
+    },
+  ],
+  [
+    'numeric_overflow',
+    {
+      title: 'Number too large',
+      hint: 'The result is outside the range this calculator can represent. Try smaller numbers or split the expression.',
+      inputInvalid: true,
+    },
+  ],
+  [
+    'invalid_request',
+    {
+      title: 'Request rejected',
+      hint: 'Try re-entering the expression and calculating again.',
+      inputInvalid: false,
+    },
+  ],
+  [
+    'payload_too_large',
+    {
+      title: 'Expression too long',
+      hint: 'Shorten the expression — the API accepts request bodies up to 16 KiB.',
+      inputInvalid: true,
+    },
+  ],
+  [
+    'unsupported_media_type',
+    {
+      title: 'Unsupported request format',
+      hint: 'The app sends JSON; check that VITE_API_BASE_URL points at the calculator API.',
+      inputInvalid: false,
+    },
+  ],
+])
 
 /** Client-side validation shown when the user submits an empty expression. */
 export function describeEmptyExpression(): CalculationErrorInfo {
@@ -63,6 +104,7 @@ export function describeEmptyExpression(): CalculationErrorInfo {
     title: 'Enter an expression',
     message: 'Type a calculation first — for example, (5 + 3) * 2.',
     hint: 'Type freely or tap the keypad, then press Enter or =.',
+    inputInvalid: true,
   }
 }
 
@@ -74,10 +116,11 @@ export function describeCalculationError(error: unknown): CalculationErrorInfo {
       title: 'Something went wrong',
       message: 'An unexpected error occurred while calculating. Please try again.',
       hint: 'If it keeps happening, reload the page and check the browser console.',
+      inputInvalid: false,
     }
   }
 
-  const base = { code: error.code, status: error.status }
+  const base = { code: error.code, status: error.status, inputInvalid: false }
 
   if (error.code === 'missing_api_key') {
     return {
@@ -99,7 +142,7 @@ export function describeCalculationError(error: unknown): CalculationErrorInfo {
     }
   }
 
-  const constraint = CONSTRAINT_ERRORS[error.code]
+  const constraint = CONSTRAINT_ERRORS.get(error.code)
   if (constraint) {
     return {
       ...base,
@@ -107,6 +150,7 @@ export function describeCalculationError(error: unknown): CalculationErrorInfo {
       title: constraint.title,
       message: error.message,
       hint: constraint.hint,
+      inputInvalid: constraint.inputInvalid,
     }
   }
 

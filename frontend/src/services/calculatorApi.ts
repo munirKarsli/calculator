@@ -48,7 +48,9 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
     this.code = code
-    this.retryAfterSeconds = retryAfterSeconds
+    if (retryAfterSeconds !== undefined) {
+      this.retryAfterSeconds = retryAfterSeconds
+    }
   }
 }
 
@@ -96,7 +98,7 @@ export async function calculateExpression(
         'X-API-Key': apiKey,
       },
       body: JSON.stringify(requestBody),
-      signal: options.signal,
+      signal: options.signal ?? null,
     })
   } catch (error) {
     if (isAbortError(error)) {
@@ -132,12 +134,14 @@ async function toHttpError(response: Response): Promise<ApiError> {
   const retryAfterSeconds =
     response.status === 429 ? readRetryAfter(response.headers.get('Retry-After')) : undefined
 
+  const retryAfter = retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}
+
   if (envelope) {
     return new ApiError({
       status: response.status,
       code: envelope.code,
       message: envelope.message,
-      retryAfterSeconds,
+      ...retryAfter,
     })
   }
 
@@ -146,10 +150,16 @@ async function toHttpError(response: Response): Promise<ApiError> {
     status: response.status,
     code: 'http_error',
     message: `The API returned HTTP ${response.status}${statusText}.`,
-    retryAfterSeconds,
+    ...retryAfter,
   })
 }
 
+/**
+ * Reads and parses a JSON body, returning `undefined` for empty or malformed
+ * bodies so callers can fall back to a sensible error message. Aborts raised
+ * while reading the body are rethrown instead: cancellation is not a malformed
+ * response, and callers rely on AbortError to ignore stale requests.
+ */
 async function readJson(response: Response): Promise<unknown> {
   try {
     const text = await response.text()
@@ -157,7 +167,10 @@ async function readJson(response: Response): Promise<unknown> {
       return undefined
     }
     return JSON.parse(text) as unknown
-  } catch {
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw error
+    }
     return undefined
   }
 }
@@ -211,10 +224,5 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'name' in error &&
-    (error as { name?: unknown }).name === 'AbortError'
-  )
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
 }

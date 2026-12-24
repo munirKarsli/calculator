@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -92,6 +94,66 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder, wantStatus in
 		t.Error("error.message is empty")
 	}
 	return envelope
+}
+
+// errReader always fails, simulating a client that disconnects while its
+// request body is being read.
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("simulated read failure") }
+
+// TestCalculateNilLogger covers the documented nil-logger fallback of the
+// calculate handler: it uses slog.Default() instead of panicking. The router
+// always supplies a logger, so this is defense in depth for direct use.
+func TestCalculateNilLogger(t *testing.T) {
+	h := handleCalculate(nil)
+
+	t.Run("valid request", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, calculatePath, strings.NewReader(calculateBody(t, "2 + 2")))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+		}
+		wantJSONBody(t, rec, `{"expression":"2 + 2","result":4}`)
+	})
+
+	t.Run("invalid request", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, calculatePath, strings.NewReader(`{"expression":`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		decodeError(t, rec, http.StatusBadRequest, invalidRequestCode, invalidRequestBodyMessage)
+	})
+}
+
+func TestCalculateBodyReadError(t *testing.T) {
+	env := newTestEnv(t, 10, time.Minute)
+
+	tests := []struct {
+		name string
+		body io.Reader
+	}{
+		{name: "error before any bytes", body: errReader{}},
+		{name: "error after valid JSON prefix", body: io.MultiReader(strings.NewReader(`{"expression":"1+1"}`), errReader{})},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, calculatePath, tt.body)
+			req.ContentLength = -1 // unknown length: the body is read through MaxBytesReader
+			for name, value := range calculateHeaders(nil) {
+				req.Header.Set(name, value)
+			}
+			rec := httptest.NewRecorder()
+			env.handler.ServeHTTP(rec, req)
+
+			decodeError(t, rec, http.StatusBadRequest, invalidRequestCode, invalidRequestBodyMessage)
+		})
+	}
 }
 
 func TestCalculateExampleResponse(t *testing.T) {
@@ -427,6 +489,62 @@ func TestCalculateRequestValidation(t *testing.T) {
 			wantMessage: invalidRequestBodyMessage,
 		},
 		{
+			name:        "top-level string",
+			body:        `"hello"`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
+			name:        "top-level number",
+			body:        `123`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
+			name:        "top-level boolean",
+			body:        `true`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
+			name:        "expression is a boolean",
+			body:        `{"expression": true}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
+			name:        "expression is an array",
+			body:        `{"expression": ["1+1"]}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
+			name:        "expression is an object",
+			body:        `{"expression": {"value": "1+1"}}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
+			name:        "unknown field with null value",
+			body:        `{"expression":"1 + 1","extra":null}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
+			name:        "deeply nested value is rejected cleanly",
+			body:        `{"expression":` + strings.Repeat("[", 7000) + strings.Repeat("]", 7000) + `}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
 			name:        "missing expression",
 			body:        `{}`,
 			wantStatus:  http.StatusBadRequest,
@@ -436,6 +554,13 @@ func TestCalculateRequestValidation(t *testing.T) {
 		{
 			name:        "null expression",
 			body:        `{"expression": null}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: missingExpressionMessage,
+		},
+		{
+			name:        "duplicate field last value is null",
+			body:        `{"expression":"1 + 1","expression":null}`,
 			wantStatus:  http.StatusBadRequest,
 			wantCode:    invalidRequestCode,
 			wantMessage: missingExpressionMessage,
@@ -494,6 +619,9 @@ func TestCalculateContentType(t *testing.T) {
 	}{
 		{name: "application/json", contentType: "application/json", wantStatus: http.StatusOK},
 		{name: "application/json with charset", contentType: "application/json; charset=utf-8", wantStatus: http.StatusOK},
+		{name: "media type is case-insensitive", contentType: "Application/JSON", wantStatus: http.StatusOK},
+		{name: "charset without space", contentType: "application/json;charset=UTF-8", wantStatus: http.StatusOK},
+		{name: "surrounding whitespace", contentType: " application/json ", wantStatus: http.StatusOK},
 		{name: "content type omitted", contentType: "", wantStatus: http.StatusOK},
 		{
 			name:        "text/plain",
@@ -512,6 +640,20 @@ func TestCalculateContentType(t *testing.T) {
 		{
 			name:        "malformed content type",
 			contentType: "application/json; charset",
+			wantStatus:  http.StatusUnsupportedMediaType,
+			wantCode:    unsupportedMediaTypeCode,
+			wantMessage: unsupportedMediaTypeMessage,
+		},
+		{
+			name:        "json suffix media type is not accepted",
+			contentType: "application/ld+json",
+			wantStatus:  http.StatusUnsupportedMediaType,
+			wantCode:    unsupportedMediaTypeCode,
+			wantMessage: unsupportedMediaTypeMessage,
+		},
+		{
+			name:        "json patch media type is not accepted",
+			contentType: "application/json-patch+json",
 			wantStatus:  http.StatusUnsupportedMediaType,
 			wantCode:    unsupportedMediaTypeCode,
 			wantMessage: unsupportedMediaTypeMessage,
@@ -604,6 +746,38 @@ func TestCalculateBodySizeLimit(t *testing.T) {
 	})
 }
 
+// TestCalculateInvalidUTF8 pins how malformed string encodings are treated:
+// Go's JSON decoder replaces invalid bytes and lone surrogates with U+FFFD, and
+// the expression engine rejects that character as invalid input (400), never a
+// 500. The replacement character counts as one rune for error positions.
+func TestCalculateInvalidUTF8(t *testing.T) {
+	env := newTestEnv(t, 10, time.Minute)
+
+	tests := []struct {
+		name        string
+		body        string
+		wantMessage string
+	}{
+		{
+			name:        "invalid UTF-8 byte in expression",
+			body:        "{\"expression\":\"1 \xff 1\"}",
+			wantMessage: "Invalid character '\ufffd' at position 3",
+		},
+		{
+			name:        "lone surrogate escape",
+			body:        `{"expression":"\ud800"}`,
+			wantMessage: "Invalid character '\ufffd' at position 1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := postCalculate(env, tt.body, nil)
+			decodeError(t, rec, http.StatusBadRequest, "invalid_expression", tt.wantMessage)
+		})
+	}
+}
+
 func TestCalculateExpressionErrors(t *testing.T) {
 	env := newTestEnv(t, 1000, time.Minute)
 
@@ -650,10 +824,14 @@ func TestCalculateExpressionErrors(t *testing.T) {
 		{name: "sqrt of negative expression", expression: "sqrt(1 - 9)", wantCode: "domain_error", wantMessageSub: "Square root of a negative number"},
 		{name: "negative base fractional exponent", expression: "(-2) ^ 0.5", wantCode: "domain_error", wantMessageSub: "integer exponent"},
 		{name: "negative base rational exponent", expression: "(-8) ^ (1 / 3)", wantCode: "domain_error", wantMessageSub: "integer exponent"},
+		{name: "division by zero inside percent", expression: "(1/0)%", wantCode: "division_by_zero", wantMessageSub: "Division by zero"},
+		{name: "sqrt domain error inside percent", expression: "(sqrt(-1))%", wantCode: "domain_error", wantMessageSub: "Square root of a negative number"},
+		{name: "overflow inside percent", expression: "(10^309)%", wantCode: "numeric_overflow", wantMessageSub: "Numeric overflow"},
 		{name: "power overflow", expression: "10 ^ 309", wantCode: "numeric_overflow", wantMessageSub: "Numeric overflow"},
 		{name: "multiplication overflow", expression: "10 ^ 308 * 10", wantCode: "numeric_overflow", wantMessageSub: "Numeric overflow"},
 		{name: "addition overflow", expression: "10 ^ 308 + 10 ^ 308", wantCode: "numeric_overflow", wantMessageSub: "Numeric overflow"},
 		{name: "literal overflow", expression: strings.Repeat("9", 400), wantCode: "numeric_overflow", wantMessageSub: "out of range"},
+		{name: "near-limit literal overflow", expression: strings.Repeat("9", 16000), wantCode: "numeric_overflow", wantMessageSub: "out of range"},
 	}
 
 	for _, tt := range tests {
@@ -725,6 +903,17 @@ func TestCalculateExtensionMethods(t *testing.T) {
 		}
 	})
 
+	t.Run("extension method with allowed origin keeps global CORS headers", func(t *testing.T) {
+		const origin = "http://localhost:5173"
+		rec := doRequest(env.handler, "BREW", calculatePath, map[string]string{"Origin": origin})
+		decodeError(t, rec, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+		assertCORSAllowed(t, rec, origin)
+		assertCORSExposes(t, rec)
+		if got := rec.Header().Get(ratelimit.LimitHeader); got != "" {
+			t.Errorf("%s = %q on extension method, want empty", ratelimit.LimitHeader, got)
+		}
+	})
+
 	t.Run("extension method on an unknown path has no Allow header", func(t *testing.T) {
 		rec := doRequest(env.handler, "BREW", "/does-not-exist", nil)
 		decodeError(t, rec, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
@@ -743,8 +932,11 @@ func TestCalculateDeepNesting(t *testing.T) {
 		want       float64
 	}{
 		{"2000 nested parentheses", strings.Repeat("(", 2000) + "2 + 2" + strings.Repeat(")", 2000), 4},
+		{"8000 nested parentheses near body limit", strings.Repeat("(", 8000) + "2 + 2" + strings.Repeat(")", 8000), 4},
 		{"2000 unary minuses (even)", strings.Repeat("-", 2000) + "5", 5},
+		{"16000 unary minuses near body limit", strings.Repeat("-", 16000) + "5", 5},
 		{"200 nested square roots", strings.Repeat("sqrt(", 200) + "1" + strings.Repeat(")", 200), 1},
+		{"1000 nested square roots", strings.Repeat("sqrt(", 1000) + "1" + strings.Repeat(")", 1000), 1},
 		{"1000 left-associative terms", strings.Repeat("1 + ", 1000) + "1", 1001},
 	}
 	for _, tt := range tests {

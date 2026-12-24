@@ -87,6 +87,10 @@ func TestEvaluatePower(t *testing.T) {
 		{expr: "(-2)^(2/2)", want: -2},
 		{expr: "(-2)^(0.5+0.5)", want: -2},
 		{expr: "(-2)^1023", want: -8.98846567431158e307},
+		{expr: "(-8)^1", want: -8},
+		{expr: "(-8)^2", want: 64},
+		{expr: "(-8)^3", want: -512},
+		{expr: "(-8)^4", want: 4096},
 		{expr: "0^0", want: 1},
 		{expr: "0^0.0", want: 1},
 		{expr: "0^1", want: 0},
@@ -529,4 +533,40 @@ func TestEvaluateNormalizesNegativeZero(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestEvaluatePercentOperandErrors checks that errors raised while evaluating
+// a percent operand propagate unchanged with the inner operator's position.
+func TestEvaluatePercentOperandErrors(t *testing.T) {
+	runErrorCases(t, []errorCase{
+		{name: "division by zero inside percent", expr: "(1/0)%", code: CodeDivisionByZero, message: "Division by zero", pos: 3},
+		{name: "domain error inside percent", expr: "sqrt(-1)%", code: CodeDomainError, message: "Square root of a negative number", pos: 1},
+		{name: "parenthesized domain error inside percent", expr: "(sqrt(-1))%", code: CodeDomainError, message: "Square root of a negative number", pos: 2},
+		{name: "overflow inside percent", expr: "(10^309)%", code: CodeNumericOverflow, message: "Numeric overflow", pos: 4},
+	})
+}
+
+// foreignNode is an AST node the parser never produces. It verifies that the
+// evaluator fails closed with a *Error rather than panicking if a future node
+// type is added without updating the evaluator's type switch.
+type foreignNode struct{}
+
+func (*foreignNode) node() {}
+
+func TestEvaluateDefensiveDefaults(t *testing.T) {
+	t.Run("unknown AST node", func(t *testing.T) {
+		got, err := evaluate(&foreignNode{})
+		assertError(t, err, CodeInvalidExpression, "Invalid expression", 0)
+		if got != 0 {
+			t.Errorf("value = %v on error, want 0", got)
+		}
+	})
+
+	t.Run("unknown binary operator", func(t *testing.T) {
+		got, err := evaluateBinary(binaryOp(99), 1, 2, 5)
+		assertError(t, err, CodeInvalidExpression, "Invalid expression", 5)
+		if got != 0 {
+			t.Errorf("value = %v on error, want 0", got)
+		}
+	})
 }

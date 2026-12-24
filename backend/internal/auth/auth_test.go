@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -81,11 +80,8 @@ func TestMiddleware(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var called bool
-			var gotKey string
-			var gotOK bool
-			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				called = true
-				gotKey, gotOK = APIKeyFromContext(r.Context())
 				w.WriteHeader(http.StatusOK)
 			})
 
@@ -105,17 +101,11 @@ func TestMiddleware(t *testing.T) {
 			}
 
 			if tt.wantCalled {
-				if !gotOK || gotKey != tt.header {
-					t.Errorf("context key = (%q, %v), want (%q, true)", gotKey, gotOK, tt.header)
-				}
 				return
 			}
 
 			if got := rec.Header().Get("Content-Type"); got != httpjson.ContentType {
 				t.Errorf("Content-Type = %q, want %q", got, httpjson.ContentType)
-			}
-			if gotOK || gotKey != "" {
-				t.Errorf("context key = (%q, %v), want empty on rejection", gotKey, gotOK)
 			}
 			var envelope httpjson.ErrorEnvelope
 			if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
@@ -137,18 +127,35 @@ func TestMiddleware(t *testing.T) {
 	}
 }
 
-func TestAPIKeyFromContext(t *testing.T) {
-	if key, ok := APIKeyFromContext(context.Background()); ok || key != "" {
-		t.Errorf("APIKeyFromContext(background) = (%q, %v), want (\"\", false)", key, ok)
+// TestMiddlewareHeaderCasing documents that header names are case-insensitive
+// at the HTTP layer (net/http canonicalizes wire header names, and Header.Set
+// canonicalizes too), while key values are compared byte-for-byte and remain
+// case-sensitive.
+func TestMiddlewareHeaderCasing(t *testing.T) {
+	const configured = "correct-key"
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	for _, name := range []string{"x-api-key", "X-Api-Key", "X-API-KEY"} {
+		t.Run("header name "+name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil)
+			req.Header.Set(name, configured)
+			rec := httptest.NewRecorder()
+			Middleware(configured)(next).ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Errorf("status = %d, want 200", rec.Code)
+			}
+		})
 	}
 
-	ctx := WithAPIKey(context.Background(), "key-123")
-	if key, ok := APIKeyFromContext(ctx); !ok || key != "key-123" {
-		t.Errorf("APIKeyFromContext(WithAPIKey) = (%q, %v), want (\"key-123\", true)", key, ok)
-	}
-
-	// An explicitly stored empty key is treated as absent.
-	if key, ok := APIKeyFromContext(WithAPIKey(context.Background(), "")); ok || key != "" {
-		t.Errorf("APIKeyFromContext(empty key) = (%q, %v), want (\"\", false)", key, ok)
-	}
+	t.Run("key value is case-sensitive", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil)
+		req.Header.Set(HeaderName, "Correct-Key")
+		rec := httptest.NewRecorder()
+		Middleware(configured)(next).ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("status = %d, want 401", rec.Code)
+		}
+	})
 }

@@ -11,6 +11,9 @@ export interface ResultDisplayProps {
   isCalculating: boolean
 }
 
+/** DOM id of the error alert, referenced by the expression field's aria-describedby. */
+export const CALCULATION_ERROR_ID = 'calculation-error'
+
 const ERROR_TONES: Record<
   CalculationErrorTone,
   { container: string; icon: string; title: string; message: string; hint: string; chip: string }
@@ -120,7 +123,7 @@ function ErrorAlert({ error }: { error: CalculationErrorInfo }) {
 
   return (
     <div
-      id="calculation-error"
+      id={CALCULATION_ERROR_ID}
       role="alert"
       className={`mt-2 flex items-start gap-3 rounded-2xl border p-3.5 sm:p-4 ${tone.container}`}
     >

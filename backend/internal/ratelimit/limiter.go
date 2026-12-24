@@ -172,11 +172,22 @@ func (l *Limiter) Allow(key string) Decision {
 	}
 
 	// Not enough tokens: report how long until one full token is available.
-	// At limit tokens per interval, one token takes interval/limit. Clamp to at
-	// least one nanosecond so a denial always carries a positive delay;
-	// RetryAfterSeconds rounds it up to whole seconds (minimum 1).
+	// At limit tokens per interval, one token takes interval/limit.
+	//
+	// Clamp before converting to time.Duration: converting a float64 at or
+	// above 2^63 to int64 is implementation-dependent (it saturates on arm64
+	// but can wrap negative on amd64). A configuration with limit 1 and an
+	// interval near the maximum time.Duration can reach that range. Also clamp
+	// the low end to one nanosecond so a denial always carries a positive
+	// delay; RetryAfterSeconds rounds it up to whole seconds (minimum 1).
 	need := 1 - b.tokens
-	wait := time.Duration(need * float64(l.interval) / float64(l.limit))
+	waitNanos := need * float64(l.interval) / float64(l.limit)
+	var wait time.Duration
+	if waitNanos >= float64(math.MaxInt64) {
+		wait = time.Duration(math.MaxInt64)
+	} else {
+		wait = time.Duration(waitNanos)
+	}
 	if wait < time.Nanosecond {
 		wait = time.Nanosecond
 	}

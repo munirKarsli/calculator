@@ -86,6 +86,27 @@ func TestParseAST(t *testing.T) {
 	}
 }
 
+// TestBinaryOpString covers the operator symbols used for AST rendering and
+// the fallback for an unknown operator value.
+func TestBinaryOpString(t *testing.T) {
+	tests := []struct {
+		op   binaryOp
+		want string
+	}{
+		{op: opAdd, want: "+"},
+		{op: opSub, want: "-"},
+		{op: opMul, want: "*"},
+		{op: opDiv, want: "/"},
+		{op: opPow, want: "^"},
+		{op: binaryOp(99), want: "?"},
+	}
+	for _, tt := range tests {
+		if got := tt.op.String(); got != tt.want {
+			t.Errorf("binaryOp(%d).String() = %q, want %q", int(tt.op), got, tt.want)
+		}
+	}
+}
+
 // TestParseRecordsPositions checks the exact AST nodes and source positions
 // that the evaluator later uses for runtime error reporting.
 func TestParseRecordsPositions(t *testing.T) {

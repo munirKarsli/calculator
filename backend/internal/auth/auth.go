@@ -2,7 +2,6 @@
 package auth
 
 import (
-	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"net/http"
@@ -20,28 +19,18 @@ const (
 	UnauthorizedMessage = "Missing or invalid API key"
 )
 
-// contextKey is the unexported context key type for the authenticated API key.
-type contextKey struct{}
-
-// WithAPIKey returns a copy of ctx carrying the authenticated API key.
-func WithAPIKey(ctx context.Context, key string) context.Context {
-	return context.WithValue(ctx, contextKey{}, key)
-}
-
-// APIKeyFromContext returns the authenticated API key stored in ctx. The
-// boolean is false when no key is present or the stored key is empty.
-func APIKeyFromContext(ctx context.Context) (string, bool) {
-	key, ok := ctx.Value(contextKey{}).(string)
-	return key, ok && key != ""
-}
-
 // Middleware returns middleware that authenticates requests against apiKey
-// using the X-API-Key header. On success the presented key is stored in the
-// request context; on failure the request receives the shared 401 response.
+// using the X-API-Key header. On success it calls next unchanged; on failure
+// the request receives the shared 401 response and next is not called.
 //
 // Keys are compared as SHA-256 digests with subtle.ConstantTimeCompare so
 // neither the contents nor the length of the configured key leak through
 // timing. An empty configured key fails closed and rejects every request.
+//
+// The middleware intentionally stores nothing in the request context: no
+// handler or limiter consumes the presented key, so the only trust boundary is
+// the function call itself. Callers that later need the authenticated identity
+// can add a narrowly scoped context value at that point.
 func Middleware(apiKey string) func(http.Handler) http.Handler {
 	expected := sha256.Sum256([]byte(apiKey))
 	configured := apiKey != ""
@@ -57,7 +46,7 @@ func Middleware(apiKey string) func(http.Handler) http.Handler {
 				httpjson.WriteError(w, http.StatusUnauthorized, UnauthorizedCode, UnauthorizedMessage)
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(WithAPIKey(r.Context(), presented)))
+			next.ServeHTTP(w, r)
 		})
 	}
 }

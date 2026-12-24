@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -40,26 +40,56 @@ const KEYPAD_BUTTON_NAMES = [
   'Calculate',
 ] as const
 
-const ENGINE_ERRORS = [
+/** Backend error responses, in the real backend's status/code/message pairs. */
+const ERROR_CASES = [
   {
+    status: 400,
     code: 'invalid_expression',
     title: 'Invalid expression',
     message: "Unexpected token ')' at position 6",
+    inputInvalid: true,
   },
   {
+    status: 400,
     code: 'division_by_zero',
     title: 'Division by zero',
     message: 'Division by zero at position 3',
+    inputInvalid: true,
   },
   {
+    status: 400,
     code: 'domain_error',
     title: 'Math domain error',
     message: 'Negative base requires an integer exponent at position 6',
+    inputInvalid: true,
   },
   {
+    status: 400,
     code: 'numeric_overflow',
     title: 'Number too large',
     message: 'Numeric overflow at position 4',
+    inputInvalid: true,
+  },
+  {
+    status: 400,
+    code: 'invalid_request',
+    title: 'Request rejected',
+    message: 'The "expression" field is required',
+    inputInvalid: false,
+  },
+  {
+    status: 413,
+    code: 'payload_too_large',
+    title: 'Expression too long',
+    message: 'Request body is too large',
+    inputInvalid: true,
+  },
+  {
+    status: 415,
+    code: 'unsupported_media_type',
+    title: 'Unsupported request format',
+    message: 'Content-Type must be application/json',
+    inputInvalid: false,
   },
 ] as const
 
@@ -92,9 +122,37 @@ function getUrl(input: Parameters<typeof fetch>[0]): string {
   return input.url
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function getFetchCall(index = 0): Parameters<typeof fetch> {
+  const call = fetchMock.mock.calls[index]
+  if (!call) {
+    throw new Error(`fetch call ${index} was not made`)
+  }
+  return call
+}
+
+function getRequestInit(index = 0): RequestInit {
+  const init = getFetchCall(index)[1]
+  if (!init) {
+    throw new Error(`fetch call ${index} has no request init`)
+  }
+  return init
+}
+
+function requestExpression(init: RequestInit | undefined): string {
+  const parsed: unknown = JSON.parse(String(init?.body))
+  if (!isRecord(parsed) || typeof parsed.expression !== 'string') {
+    throw new Error('Request body did not contain an expression string')
+  }
+  return parsed.expression
+}
+
 function deferred<T>() {
-  let resolve!: (value: T) => void
-  let reject!: (reason?: unknown) => void
+  let resolve: (value: T) => void = () => undefined
+  let reject: (reason?: unknown) => void = () => undefined
   const promise = new Promise<T>((res, rej) => {
     resolve = res
     reject = rej
@@ -112,21 +170,16 @@ function mockCalculate(handler?: CalculateHandler) {
     if (url !== CALCULATE_URL || init?.method !== 'POST') {
       throw new Error(`Unexpected request in test: ${init?.method ?? 'GET'} ${url}`)
     }
-    const body = JSON.parse(String(init.body)) as { expression?: unknown }
-    if (typeof body.expression !== 'string') {
-      throw new Error('Request body did not contain an expression string')
-    }
-    return route(body.expression, init)
+    return route(requestExpression(init), init)
   })
 }
 
-function lastRequestBody(): { expression?: unknown } {
-  const call = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]
-  return JSON.parse(String(call?.[1]?.body)) as { expression?: unknown }
+function lastRequestBody(): { expression: string } {
+  return { expression: requestExpression(getRequestInit(fetchMock.mock.calls.length - 1)) }
 }
 
 function getExpressionInput(): HTMLTextAreaElement {
-  return screen.getByLabelText('Expression') as HTMLTextAreaElement
+  return screen.getByLabelText<HTMLTextAreaElement>('Expression')
 }
 
 function typeExpression(value: string): HTMLTextAreaElement {
@@ -184,6 +237,8 @@ describe('calculator page', () => {
 
     const input = getExpressionInput()
     expect(input).toHaveAttribute('placeholder', 'e.g. (5 + 3) * 2')
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
     expect(document.activeElement).toBe(input)
 
     const keypad = getKeypad()
@@ -232,10 +287,10 @@ describe('calculator page', () => {
 
     expect(input).toHaveValue('(5 + 3) * 2')
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(getUrl(fetchMock.mock.calls[0]![0])).toBe(CALCULATE_URL)
-    const init = fetchMock.mock.calls[0]![1]
-    expect(init?.method).toBe('POST')
-    const headers = new Headers(init?.headers)
+    expect(getUrl(getFetchCall(0)[0])).toBe(CALCULATE_URL)
+    const init = getRequestInit(0)
+    expect(init.method).toBe('POST')
+    const headers = new Headers(init.headers)
     expect(headers.get('Content-Type')).toBe('application/json')
     expect(headers.get('Accept')).toBe('application/json')
     expect(headers.get('X-API-Key')).toBe(API_KEY)
@@ -276,7 +331,11 @@ describe('calculator page', () => {
     render(<App />)
 
     const input = typeExpression('3 * 7')
-    fireEvent.keyDown(input, { key: '=' })
+    const equals = createEvent.keyDown(input, { key: '=' })
+    fireEvent(input, equals)
+    // The keydown handler must call preventDefault so the browser never inserts
+    // '=' into the textarea (jsdom's fireEvent.keyDown alone cannot prove this).
+    expect(equals.defaultPrevented).toBe(true)
 
     const region = getResultRegion()
     expect(await within(region).findByText('21')).toBeInTheDocument()
@@ -300,6 +359,8 @@ describe('calculator page', () => {
     expect(calculateButton).toBeDisabled()
 
     pressEnter()
+    fireEvent.keyDown(getExpressionInput(), { key: '=' })
+    fireEvent.click(calculateButton)
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     await act(async () => {
@@ -328,7 +389,9 @@ describe('calculator page', () => {
 
       const region = getResultRegion()
       expect(await within(region).findByText(String(apiResult))).toBeInTheDocument()
-      expect(getExpressionInput()).toHaveValue(expression)
+      const input = getExpressionInput()
+      expect(input).toHaveValue(expression)
+      expect(input.selectionStart).toBe(expression.length)
       expect(within(region).getByText(expression)).toBeInTheDocument()
       expect(lastRequestBody()).toEqual({ expression })
       expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -410,10 +473,19 @@ describe('calculator page', () => {
     input.setSelectionRange(0, 0)
     pressKey('Backspace')
     expect(input).toHaveValue('3')
+    expect(document.activeElement).toBe(input)
 
     pressKey('Clear')
     expect(input).toHaveValue('')
     expect(input.selectionStart).toBe(0)
+    expect(document.activeElement).toBe(input)
+
+    // A token replaces the selected range instead of being inserted beside it.
+    typeExpression('12+34')
+    input.setSelectionRange(1, 3)
+    pressKey('Multiply')
+    expect(input).toHaveValue('1*34')
+    expect(input.selectionStart).toBe(2)
 
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -480,30 +552,33 @@ describe('calculator page', () => {
 })
 
 describe('calculation errors', () => {
-  it.each(ENGINE_ERRORS)(
-    'shows "$title" for 400 $code with the backend message and position',
-    async ({ code, title, message }) => {
-      mockCalculate(() => errorResponse(400, code, message))
+  it.each(ERROR_CASES)(
+    'shows "$title" for HTTP $status $code with the backend message verbatim',
+    async ({ status: httpStatus, code, title, message, inputInvalid }) => {
+      mockCalculate(() => errorResponse(httpStatus, code, message))
       render(<App />)
 
-      typeExpression('(1 + 2')
+      typeExpression('(1+2))')
       pressEnter()
 
       const alert = await screen.findByRole('alert')
       expect(within(alert).getByText(title)).toBeInTheDocument()
       expect(within(alert).getByText(message)).toBeInTheDocument()
-      expect(within(alert).getByText('HTTP 400')).toBeInTheDocument()
+      expect(within(alert).getByText(`HTTP ${httpStatus}`)).toBeInTheDocument()
       expect(within(alert).getByText(code)).toBeInTheDocument()
       const status = screen.getByRole('status')
       expect(status).toHaveAttribute('aria-busy', 'false')
       // The assertive error alert is a sibling of the polite status region, not nested inside it.
       expect(status).not.toContainElement(alert)
       expect(alert).toHaveAttribute('id', 'calculation-error')
-      expect(getExpressionInput()).toHaveAttribute('aria-invalid', 'true')
-      expect(getExpressionInput()).toHaveAttribute(
-        'aria-describedby',
-        'expression-input-hint calculation-error',
-      )
+      // Only expression-level failures mark the field invalid; all errors describe it.
+      const input = getExpressionInput()
+      expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+      if (inputInvalid) {
+        expect(input).toHaveAttribute('aria-invalid', 'true')
+      } else {
+        expect(input).not.toHaveAttribute('aria-invalid')
+      }
       expect(fetchMock).toHaveBeenCalledTimes(1)
       expect(document.body.textContent).not.toContain(API_KEY)
     },
@@ -527,6 +602,10 @@ describe('calculation errors', () => {
     expect(within(alert).getByText('HTTP 401')).toBeInTheDocument()
     expect(within(alert).getByText('unauthorized')).toBeInTheDocument()
     expect(document.body.textContent).not.toContain(API_KEY)
+    // An auth failure is not the expression's fault: describe it, do not mark the field invalid.
+    const input = getExpressionInput()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
   })
 
   it('shows the rate-limit message with a Try again in Ns hint on 429', async () => {
@@ -547,6 +626,61 @@ describe('calculation errors', () => {
     expect(alert).toHaveTextContent(/per client IP/i)
     expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
     expect(within(alert).getByText('rate_limit_exceeded')).toBeInTheDocument()
+    const input = getExpressionInput()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+  })
+
+  it('shows an HTTP-date Retry-After hint on 429', async () => {
+    const now = Date.parse('2026-01-01T00:00:00Z')
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    mockCalculate(() =>
+      errorResponse(429, 'rate_limit_exceeded', 'Rate limit exceeded. Try again later.', {
+        headers: { 'Retry-After': new Date(now + 45_000).toUTCString() },
+      }),
+    )
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Rate limit reached')).toBeInTheDocument()
+    expect(within(alert).getByText(/try again in 45s/i)).toBeInTheDocument()
+    expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
+    expect(within(alert).getByText('rate_limit_exceeded')).toBeInTheDocument()
+  })
+
+  it('falls back to a wait hint on 429 without Retry-After, then recovers on retry', async () => {
+    let calls = 0
+    mockCalculate((expression) => {
+      calls += 1
+      return calls === 1
+        ? errorResponse(429, 'rate_limit_exceeded', 'Rate limit exceeded. Try again later.')
+        : jsonResponse({ expression, result: 4 })
+    })
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Rate limit reached')).toBeInTheDocument()
+    expect(within(alert).getByText(/wait a moment, then try again/i)).toBeInTheDocument()
+    expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
+    const input = getExpressionInput()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+
+    // Retrying the same expression replaces the error with the new result.
+    pressEnter()
+    const region = getResultRegion()
+    expect(await within(region).findByText('4')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
+    expect(within(region).getByText('2 + 2')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('shows a server-error message for 500 responses', async () => {
@@ -562,6 +696,27 @@ describe('calculation errors', () => {
     expect(alert).toHaveTextContent(/server-side problem/i)
     expect(within(alert).getByText('HTTP 500')).toBeInTheDocument()
     expect(within(alert).getByText('internal_error')).toBeInTheDocument()
+    const input = getExpressionInput()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+  })
+
+  it('shows an unexpected-response error when a 2xx payload is not a calculation result', async () => {
+    mockCalculate(() => jsonResponse({ expression: '2 + 2', result: 'four' }))
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Unexpected response')).toBeInTheDocument()
+    expect(alert).toHaveTextContent(/not with a calculation result/i)
+    expect(within(alert).getByText('HTTP 200')).toBeInTheDocument()
+    expect(within(alert).getByText('invalid_response')).toBeInTheDocument()
+    const input = getExpressionInput()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('shows unreachable guidance when the network request fails', async () => {
@@ -578,6 +733,9 @@ describe('calculation errors', () => {
     expect(alert).toHaveTextContent(/CORS_ALLOWED_ORIGINS/)
     expect(within(alert).getByText('network_error')).toBeInTheDocument()
     expect(within(alert).queryByText('HTTP 0')).not.toBeInTheDocument()
+    const input = getExpressionInput()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
@@ -595,6 +753,9 @@ describe('calculation errors', () => {
     expect(alert).toHaveTextContent(/set VITE_CALCULATOR_API_KEY/i)
     expect(alert).toHaveTextContent(/restart the Vite dev server/i)
     expect(within(alert).getByText('missing_api_key')).toBeInTheDocument()
+    const input = getExpressionInput()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -602,17 +763,79 @@ describe('calculation errors', () => {
     mockCalculate()
     render(<App />)
 
+    const input = getExpressionInput()
     fireEvent.click(screen.getByRole('button', { name: 'Calculate' }))
     const firstAlert = await screen.findByRole('alert')
     expect(within(firstAlert).getByText('Enter an expression')).toBeInTheDocument()
     expect(firstAlert).toHaveTextContent(/type a calculation first/i)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
     expect(fetchMock).not.toHaveBeenCalled()
 
     typeExpression('   ')
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
     pressEnter()
     const secondAlert = await screen.findByRole('alert')
     expect(within(secondAlert).getByText('Enter an expression')).toBeInTheDocument()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('result display', () => {
+  it.each([
+    ['zero', '0 - 0', '{"expression":"0 - 0","result":0}', '0'],
+    ['a negative number', '2 - 6', '{"expression":"2 - 6","result":-4}', '-4'],
+    [
+      'a full-precision float',
+      '0.1 + 0.2',
+      '{"expression":"0.1 + 0.2","result":0.30000000000000004}',
+      '0.30000000000000004',
+    ],
+    ['negative zero', '-0', '{"expression":"-0","result":-0}', '0'],
+    ['a large exponent', '10 ^ 308', '{"expression":"10 ^ 308","result":1e308}', '1e+308'],
+  ] as const)(
+    'displays %s results exactly as returned by the API',
+    async (_label, expression, rawBody, expected) => {
+      mockCalculate(
+        () =>
+          new Response(rawBody, {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      )
+      render(<App />)
+
+      typeExpression(expression)
+      pressEnter()
+
+      const region = getResultRegion()
+      expect(await within(region).findByText(expected)).toBeInTheDocument()
+      expect(within(region).getByText(expression)).toBeInTheDocument()
+      expect(region).toHaveAttribute('aria-busy', 'false')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(document.body.textContent).not.toContain(API_KEY)
+    },
+  )
+
+  it('replaces the previous result when the same expression is submitted again', async () => {
+    let calls = 0
+    mockCalculate((expression) => {
+      calls += 1
+      return jsonResponse({ expression, result: calls === 1 ? 4 : 5 })
+    })
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+    const region = getResultRegion()
+    expect(await within(region).findByText('4')).toBeInTheDocument()
+
+    pressEnter()
+    expect(await within(region).findByText('5')).toBeInTheDocument()
+    expect(within(region).queryByText('4')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -674,5 +897,178 @@ describe('request lifecycle', () => {
     expect(within(region).getByText('222.5')).toBeInTheDocument()
     expect(getExpressionInput()).toHaveValue('10 / (2 + 3)')
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels an in-flight request and returns to idle when the expression is edited', async () => {
+    const pending = deferred<Response>()
+    let capturedSignal: AbortSignal | undefined
+    let calls = 0
+    mockCalculate((expression, init) => {
+      calls += 1
+      if (calls === 1) {
+        capturedSignal = init?.signal ?? undefined
+        return pending.promise
+      }
+      return jsonResponse({ expression, result: 7 })
+    })
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+    const region = getResultRegion()
+    expect(await within(region).findByText(/calculating/i)).toBeInTheDocument()
+    expect(capturedSignal).toBeInstanceOf(AbortSignal)
+    expect(capturedSignal?.aborted).toBe(false)
+
+    typeExpression('3 + 3')
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(within(region).queryByText(/calculating/i)).not.toBeInTheDocument()
+    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(region).toHaveAttribute('aria-busy', 'false')
+
+    // A late response for the abandoned expression must not surface.
+    await act(async () => {
+      pending.resolve(jsonResponse({ expression: '2 + 2', result: 4 }))
+    })
+    expect(within(region).queryByText('4')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    // The edited expression can be submitted cleanly and gets a fresh response.
+    pressEnter()
+    expect(await within(region).findByText('7')).toBeInTheDocument()
+    expect(within(region).getByText('3 + 3')).toBeInTheDocument()
+    expect(lastRequestBody()).toEqual({ expression: '3 + 3' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores an AbortError from a superseded request', async () => {
+    const first = deferred<Response>()
+    const second = deferred<Response>()
+    let calls = 0
+    mockCalculate(() => {
+      calls += 1
+      return calls === 1 ? first.promise : second.promise
+    })
+    render(<App />)
+
+    fireEvent.click(getExampleButton('(5 + 3) * 2'))
+    fireEvent.click(getExampleButton('10 / (2 + 3)'))
+
+    await act(async () => {
+      first.reject(new DOMException('The request was aborted.', 'AbortError'))
+    })
+    const region = getResultRegion()
+    expect(within(region).getByText(/calculating/i)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await act(async () => {
+      second.resolve(jsonResponse({ expression: '10 / (2 + 3)', result: 222.5 }))
+    })
+    expect(await within(region).findByText('222.5')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('input focus and keyboard behaviour', () => {
+  it('does not autofocus or move focus into the field on coarse-pointer (touch) devices', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: query === '(pointer: coarse)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    )
+    mockCalculate()
+    render(<App />)
+
+    const input = getExpressionInput()
+    expect(document.activeElement).not.toBe(input)
+
+    pressKey('7')
+    expect(input).toHaveValue('7')
+    expect(document.activeElement).not.toBe(input)
+
+    // Backspace with the caret at 0 must not pull focus into the field either.
+    input.setSelectionRange(0, 0)
+    fireEvent.click(within(getKeypad()).getByRole('button', { name: 'Backspace' }))
+    expect(input).toHaveValue('7')
+    expect(document.activeElement).not.toBe(input)
+
+    fireEvent.click(getExampleButton('(5 + 3) * 2'))
+    expect(input).toHaveValue('(5 + 3) * 2')
+    expect(document.activeElement).not.toBe(input)
+    const region = getResultRegion()
+    expect(await within(region).findByText('16')).toBeInTheDocument()
+
+    // Clear resets without focusing the field (and without popping a keyboard).
+    fireEvent.click(within(getKeypad()).getByRole('button', { name: 'Clear' }))
+    expect(input).toHaveValue('')
+    expect(document.activeElement).not.toBe(input)
+    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves focus on a keyboard-focused keypad key when Backspace has nothing to delete', () => {
+    mockCalculate()
+    render(<App />)
+
+    const backspace = within(getKeypad()).getByRole('button', { name: 'Backspace' })
+    backspace.focus()
+    expect(document.activeElement).toBe(backspace)
+
+    fireEvent.click(backspace)
+
+    expect(getExpressionInput()).toHaveValue('')
+    expect(document.activeElement).toBe(backspace)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps focus in the field for mouse key presses but not for touch taps', () => {
+    mockCalculate()
+    render(<App />)
+
+    const multiply = within(getKeypad()).getByRole('button', { name: 'Multiply' })
+
+    const mousePress = createEvent.pointerDown(multiply, { pointerType: 'mouse' })
+    fireEvent(multiply, mousePress)
+    expect(mousePress.defaultPrevented).toBe(true)
+
+    const touchPress = createEvent.pointerDown(multiply, { pointerType: 'touch' })
+    fireEvent(multiply, touchPress)
+    expect(touchPress.defaultPrevented).toBe(false)
+  })
+
+  it('ignores IME composition and modified = shortcuts while plain Enter submits without a newline', async () => {
+    mockCalculate()
+    render(<App />)
+
+    const input = typeExpression('2 + 2')
+
+    const composing = createEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent(input, composing)
+    expect(composing.defaultPrevented).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      const modifiedEquals = createEvent.keyDown(input, { key: '=', ...modifier })
+      fireEvent(input, modifiedEquals)
+      expect(modifiedEquals.defaultPrevented).toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+    }
+
+    const enter = createEvent.keyDown(input, { key: 'Enter' })
+    fireEvent(input, enter)
+    expect(enter.defaultPrevented).toBe(true)
+    expect(await within(getResultRegion()).findByText('16')).toBeInTheDocument()
+    expect(input).toHaveValue('2 + 2')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

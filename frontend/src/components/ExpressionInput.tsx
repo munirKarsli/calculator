@@ -8,8 +8,12 @@ export interface ExpressionInputProps {
   onSubmit: () => void
   inputRef: RefObject<HTMLTextAreaElement | null>
   autoFocus?: boolean
-  /** Associates the input with the alert when the last calculation failed. */
+  /** Links the current error alert as the field's description. */
   hasError?: boolean
+  /** Sets aria-invalid; true only when the expression itself is at fault. */
+  invalid?: boolean
+  /** DOM id of the error alert, when one is rendered. */
+  errorAlertId?: string | undefined
 }
 
 const MIN_HEIGHT = 64
@@ -28,6 +32,8 @@ export function ExpressionInput({
   inputRef,
   autoFocus = false,
   hasError = false,
+  invalid = false,
+  errorAlertId,
 }: ExpressionInputProps) {
   useLayoutEffect(() => {
     const input = inputRef.current
@@ -74,8 +80,8 @@ export function ExpressionInput({
         autoCorrect="off"
         enterKeyHint="go"
         placeholder="e.g. (5 + 3) * 2"
-        aria-invalid={hasError || undefined}
-        aria-describedby={hasError ? `${id}-hint calculation-error` : `${id}-hint`}
+        aria-invalid={invalid || undefined}
+        aria-describedby={hasError && errorAlertId ? `${id}-hint ${errorAlertId}` : `${id}-hint`}
         className="mt-2 block w-full resize-none overflow-y-auto bg-transparent font-mono text-[1.35rem] leading-[1.35] tracking-[-0.01em] text-white caret-teal-300 placeholder:text-slate-400 focus:outline-none sm:text-[1.6rem]"
       />
       <p id={`${id}-hint`} className="sr-only">
