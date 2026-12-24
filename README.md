@@ -492,7 +492,7 @@ RATE_LIMIT_INTERVAL=1m
 4. **Update API key** opens a prefilled dialog; a failed replacement keeps the old stored key; **Restore current key** refills/clears errors without closing or requesting; submitting verifies the key before closing.
 5. A calculation `401` clears the stored key, opens the dialog with an "API key rejected" error, preserves the typed expression, and does **not** auto-retry. Re-verifying allows resubmission.
 6. The dialog is intentionally non-dismissible (no Cancel/Escape/backdrop close) and traps focus with an inert background; only successful verification closes it.
-7. The key is sent explicitly on every protected request. It is never read from environment variables, never compiled into the bundle, never included in error messages, and never rendered as visible text; while the dialog is open it is held in the masked password field, and after verification in `sessionStorage` (both readable via browser/devtools, as warned).
+7. The key is sent explicitly on every protected request. It is never read from environment variables, never compiled into the bundle, never included in error messages, and never rendered as visible text outside the key field; the dialog masks it by default (the reveal toggle shows it only at the user's request), and it is held in that field while the dialog is open and in `sessionStorage` after verification (both readable via browser/devtools, as warned).
 
 ### Browser exposure and production deployment
 
