@@ -8,8 +8,9 @@ type Compiled struct {
 }
 
 // Compile tokenizes and parses expression without evaluating it. It reports
-// lexical and syntax errors as *Error with code invalid_expression, using the
-// same positions as Evaluate.
+// lexical and syntax errors as *Error (code invalid_expression, except
+// numeric_overflow for a numeric literal outside float64), using the same
+// positions as Evaluate.
 //
 // Expressions that are syntactically valid but mathematically invalid (for
 // example "1 / 0", "sqrt(-4)", or "10 ^ 309") compile successfully; their
