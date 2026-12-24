@@ -1,0 +1,14 @@
+# Never send local secrets, build outputs, or VCS metadata to the build context.
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+bin/
+*.test
+*.out
+*.log
+coverage/
+tmp/
+Dockerfile
+.dockerignore

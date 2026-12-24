@@ -1,0 +1,14 @@
+# Never send local secrets, dependencies, build outputs, or VCS metadata.
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+*.log
+Dockerfile
+.dockerignore
