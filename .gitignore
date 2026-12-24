@@ -1,0 +1,25 @@
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Environment files (keep the committed examples)
+.env
+.env.*
+!.env.example
+
+# Frontend
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.vite/
+
+# Backend
+backend/bin/
+*.test
+*.out
+
+# Logs
+*.log

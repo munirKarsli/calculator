@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #05080d;
+  --color-panel: #0a1018;
+  --color-panel-soft: #0e1521;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--color-canvas);
+    color: #e2e8f0;
+    font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: rgb(94 234 212 / 0.28);
+    color: #f8fafc;
+  }
+
+  :where(a, button):focus-visible {
+    outline: 2px solid #5eead4;
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  /* Layered ambient glows sitting behind the page content. */
+  .page-atmosphere {
+    background:
+      radial-gradient(68rem 42rem at 6% -14%, rgb(45 212 191 / 0.16), transparent 62%),
+      radial-gradient(54rem 38rem at 102% -8%, rgb(99 102 241 / 0.2), transparent 62%),
+      radial-gradient(52rem 36rem at 50% 118%, rgb(56 189 248 / 0.08), transparent 66%);
+  }
+
+  /* Faint engineering grid that fades out toward the edges. */
+  .page-grid {
+    background-image:
+      linear-gradient(to right, rgb(148 163 184 / 0.07) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(148 163 184 / 0.07) 1px, transparent 1px);
+    background-size: 64px 64px;
+    -webkit-mask-image: radial-gradient(ellipse 88% 62% at 50% 0%, black 18%, transparent 78%);
+    mask-image: radial-gradient(ellipse 88% 62% at 50% 0%, black 18%, transparent 78%);
+  }
+}
