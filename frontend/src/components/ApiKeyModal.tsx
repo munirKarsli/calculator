@@ -16,6 +16,11 @@ export interface ApiKeyModalProps {
   initialValue: string
   /** Error shown immediately on open (e.g. after a calculation 401). */
   initialError: CalculationErrorInfo | null
+  /**
+   * Element focused before the dialog opened (captured before the background
+   * became inert), to refocus on close. Null falls back to the expression field.
+   */
+  returnFocusTo?: HTMLElement | null
   /** Called only after GET /api/v1/ping returns 200 with {"message":"pong"}. */
   onVerified: (apiKey: string) => void
 }
@@ -43,7 +48,13 @@ const FOCUSABLE_SELECTOR =
  * returns to the previously focused element (or the expression field) on
  * close.
  */
-export function ApiKeyModal({ mode, initialValue, initialError, onVerified }: ApiKeyModalProps) {
+export function ApiKeyModal({
+  mode,
+  initialValue,
+  initialError,
+  returnFocusTo = null,
+  onVerified,
+}: ApiKeyModalProps) {
   const [value, setValue] = useState(initialValue)
   const [showKey, setShowKey] = useState(false)
   const [isVerifying, setIsVerifying] = useState(false)
@@ -61,12 +72,18 @@ export function ApiKeyModal({ mode, initialValue, initialError, onVerified }: Ap
 
   // Focus the field on open (selecting a prefilled current key so typing
   // replaces it while Enter verifies it unchanged), lock background scroll,
-  // and restore focus/scroll on unmount. This is a layout effect so mount and
-  // cleanup are synchronous with DOM insertion/removal; focus and body
-  // overflow are restored in the same commit that removes the dialog, rather
-  // than racing downstream assertions/UI in a passive-effect tail.
+  // and restore scroll/focus on unmount. The layout effect mounts/cleans up
+  // synchronously: body overflow is released and pending verification is
+  // aborted in the same commit that removes the dialog. Focus restoration is
+  // deferred by one microtask because the background page is `inert` until the
+  // parent commit finishes; calling `.focus()` inside the layout-effect cleanup
+  // would be a no-op in a real browser. The microtask skips restoring focus if
+  // a replacement dialog mounted in the meantime (the new dialog owns focus).
   useLayoutEffect(() => {
-    const previous = document.activeElement
+    // Prefer the trigger captured before `inert` was applied; a real browser
+    // may already have moved focus to <body> by the time layout effects run.
+    const previous =
+      returnFocusTo && returnFocusTo.isConnected ? returnFocusTo : document.activeElement
     previouslyFocusedRef.current =
       previous instanceof HTMLElement && previous !== document.body ? previous : null
     const previousOverflow = document.body.style.overflow
@@ -83,13 +100,21 @@ export function ApiKeyModal({ mode, initialValue, initialError, onVerified }: Ap
       runIdRef.current += 1
       controllerRef.current?.abort()
       const target = previouslyFocusedRef.current
-      if (target && target.isConnected) {
-        target.focus()
-      } else {
-        document.getElementById('expression-input')?.focus()
-      }
+      // Defer focus until the parent commit has removed `inert` and this
+      // dialog from the DOM. If a new dialog replaced this one (for example a
+      // calculation 401 remount), leave focus to that dialog's own effect.
+      queueMicrotask(() => {
+        if (document.querySelector('[role="dialog"]')) {
+          return
+        }
+        if (target && target.isConnected) {
+          target.focus()
+        } else {
+          document.getElementById('expression-input')?.focus()
+        }
+      })
     }
-  }, [initialValue])
+  }, [initialValue, returnFocusTo])
 
   // After "Restore current key" the controlled value updates; wait for the
   // commit, then focus and select the refilled key.

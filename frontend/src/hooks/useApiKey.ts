@@ -18,6 +18,11 @@ export interface ApiKeyModalRequest {
   initialValue: string
   /** Error shown when the dialog opens (e.g. "API key rejected" after a 401). */
   initialError: CalculationErrorInfo | null
+  /**
+   * Element to refocus after this dialog closes, captured before the page
+   * becomes `inert`. Null falls back to the expression field.
+   */
+  returnFocusTo: HTMLElement | null
 }
 
 export interface UseApiKeyResult {
@@ -52,7 +57,7 @@ export function useApiKey(): UseApiKeyResult {
   const [modal, setModal] = useState<ApiKeyModalRequest | null>(() =>
     readStoredApiKey()
       ? null
-      : { requestId: 1, mode: 'initial', initialValue: '', initialError: null },
+      : { requestId: 1, mode: 'initial', initialValue: '', initialError: null, returnFocusTo: null },
   )
 
   const createModalRequest = useCallback(
@@ -60,22 +65,28 @@ export function useApiKey(): UseApiKeyResult {
       mode: ApiKeyModalMode,
       initialValue: string,
       initialError: CalculationErrorInfo | null,
+      returnFocusTo: HTMLElement | null,
     ): ApiKeyModalRequest => {
       requestIdRef.current += 1
-      return { requestId: requestIdRef.current, mode, initialValue, initialError }
+      return { requestId: requestIdRef.current, mode, initialValue, initialError, returnFocusTo }
     },
     [],
   )
 
   const openKeyModal = useCallback(() => {
+    // Capture the trigger now, before React commits `inert` on the background:
+    // by the time the dialog's layout effect runs, a real browser may already
+    // have blurred the focused trigger element.
+    const active = typeof document === 'undefined' ? null : document.activeElement
+    const trigger = active instanceof HTMLElement && active !== document.body ? active : null
     setModal((current) => {
       if (current) {
         // Already open (e.g. background is inert): never reset the live request.
         return current
       }
       return apiKey
-        ? createModalRequest('update', apiKey, null)
-        : createModalRequest('initial', '', null)
+        ? createModalRequest('update', apiKey, null, trigger)
+        : createModalRequest('initial', '', null, null)
     })
   }, [apiKey, createModalRequest])
 
@@ -84,8 +95,11 @@ export function useApiKey(): UseApiKeyResult {
     setApiKey('')
     // Always a fresh request id: if the Update dialog (or an in-flight update
     // verification) is open, it remounts as an empty initial dialog with the
-    // rejection error, and the unmounted dialog aborts its ping request.
-    setModal(createModalRequest('initial', '', describeApiKeyRejectedAfterCalculation()))
+    // rejection error, and the unmounted dialog aborts its ping request. Focus
+    // falls back to the expression field after recovery, not a stale trigger.
+    setModal(
+      createModalRequest('initial', '', describeApiKeyRejectedAfterCalculation(), null),
+    )
   }, [createModalRequest])
 
   const handleKeyVerified = useCallback((nextApiKey: string) => {

@@ -107,6 +107,7 @@ export default function App() {
           mode={modal.mode}
           initialValue={modal.initialValue}
           initialError={modal.initialError}
+          returnFocusTo={modal.returnFocusTo}
           onVerified={handleKeyVerified}
         />
       ) : null}

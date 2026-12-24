@@ -410,8 +410,10 @@ async function waitForDialogClosed(): Promise<void> {
 
 /**
  * Waits for the dialog's unmount cleanup to restore focus to the expression
- * field and release the body scroll lock. Cleanup runs in a layout effect, but
- * waitFor keeps these assertions robust under parallel/shuffled load.
+ * field and release the body scroll lock. Body overflow is released in a
+ * layout effect; focus is restored in a microtask after the commit removes
+ * `inert` (jsdom does not enforce inert, so a real-browser check exercises
+ * that ordering). waitFor keeps these assertions robust under load.
  */
 async function waitForFocusAndScrollRestored(): Promise<void> {
   await waitFor(() => {
@@ -1658,6 +1660,26 @@ describe('API key dialog when a key is already stored', () => {
     expect(storedKey()).toBe(API_KEY)
     expect(screen.getByText('API key configured')).toBeInTheDocument()
     expect(getExpressionInput().closest('[inert]')).toBeNull()
+  })
+
+  it('returns focus to the Update API key trigger after closing the update dialog', async () => {
+    mockBackend()
+    render(<App />)
+
+    const trigger = getHeaderUpdateButton()
+    trigger.focus()
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.click(trigger)
+
+    expect(getDialog()).toHaveAccessibleName('Update API key')
+    expect(getKeyInput()).toHaveValue(API_KEY)
+    submitKeyForm()
+    await waitForDialogClosed()
+    await waitFor(() => {
+      expect(document.activeElement).toBe(trigger)
+      expect(document.body.style.overflow).not.toBe('hidden')
+      expect(getExpressionInput().closest('[inert]')).toBeNull()
+    })
   })
 
   it('replaces the key after a successful update, clears stale calculation state, preserves the expression, and uses the new key next', async () => {
