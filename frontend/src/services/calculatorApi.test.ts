@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, calculateExpression, getApiBaseUrl } from './calculatorApi'
+import { ApiError, calculateExpression, getApiBaseUrl, verifyApiKey } from './calculatorApi'
+import type { CalculateOptions, VerifyApiKeyOptions } from './calculatorApi'
 
 const BASE_URL = 'https://api.example.test'
 const API_KEY = 'test-calculator-key'
 const CALCULATE_URL = `${BASE_URL}/api/v1/calculate`
+const PING_URL = `${BASE_URL}/api/v1/ping`
 
 const fetchMock = vi.fn<typeof fetch>()
 
@@ -79,9 +81,18 @@ async function captureError(promise: Promise<unknown>): Promise<ApiError> {
   throw new Error('Expected the request to fail, but it resolved.')
 }
 
+/** Calls calculateExpression with the fixture key unless a test overrides it. */
+function calculate(expression: string, options: CalculateOptions = { apiKey: API_KEY }) {
+  return calculateExpression(expression, options)
+}
+
+/** Calls verifyApiKey with the fixture key unless a test overrides it. */
+function verify(apiKey = API_KEY, options: VerifyApiKeyOptions = {}) {
+  return verifyApiKey(apiKey, options)
+}
+
 beforeEach(() => {
   vi.stubEnv('VITE_API_BASE_URL', BASE_URL)
-  vi.stubEnv('VITE_CALCULATOR_API_KEY', API_KEY)
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
 })
@@ -99,16 +110,15 @@ describe('environment configuration', () => {
     expect(getApiBaseUrl()).toBe('https://api.example.test')
   })
 
-  it('reads the base URL and key lazily, trimming a padded key', async () => {
+  it('reads the base URL lazily and sends the explicitly passed key, trimming it', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ expression: '1 + 1', result: 2 }))
       .mockResolvedValueOnce(jsonResponse({ expression: '2 + 2', result: 4 }))
 
-    await calculateExpression('1 + 1')
+    await calculate('1 + 1', { apiKey: `  ${API_KEY}  ` })
 
     vi.stubEnv('VITE_API_BASE_URL', 'https://second.example.test/')
-    vi.stubEnv('VITE_CALCULATOR_API_KEY', '  second-key  ')
-    await calculateExpression('2 + 2')
+    await calculate('2 + 2', { apiKey: 'second-key' })
 
     expect(getRequestUrl(0)).toBe(CALCULATE_URL)
     expect(new Headers(getRequestInit(0).headers).get('X-API-Key')).toBe(API_KEY)
@@ -121,7 +131,7 @@ describe('calculateExpression request', () => {
   it('POSTs the expression as JSON with Content-Type, Accept, and X-API-Key headers', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ expression: '(5 + 3) * 2', result: 16 }))
 
-    await expect(calculateExpression('(5 + 3) * 2')).resolves.toEqual({
+    await expect(calculate('(5 + 3) * 2')).resolves.toEqual({
       expression: '(5 + 3) * 2',
       result: 16,
     })
@@ -141,7 +151,7 @@ describe('calculateExpression request', () => {
   it('returns the API echo and result untouched, without trimming the expression', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ expression: '  2 + 2  ', result: 987.5 }))
 
-    await expect(calculateExpression('  2 + 2  ')).resolves.toEqual({
+    await expect(calculate('  2 + 2  ')).resolves.toEqual({
       expression: '  2 + 2  ',
       result: 987.5,
     })
@@ -152,7 +162,7 @@ describe('calculateExpression request', () => {
     vi.stubEnv('VITE_API_BASE_URL', '')
     fetchMock.mockResolvedValue(jsonResponse({ expression: '1 + 1', result: 2 }))
 
-    await calculateExpression('1 + 1')
+    await calculate('1 + 1')
 
     expect(getRequestUrl()).toBe('http://localhost:8080/api/v1/calculate')
   })
@@ -161,23 +171,32 @@ describe('calculateExpression request', () => {
     fetchMock.mockResolvedValue(jsonResponse({ expression: '1 + 1', result: 2 }))
     const controller = new AbortController()
 
-    await calculateExpression('1 + 1', { signal: controller.signal })
+    await calculate('1 + 1', { apiKey: API_KEY, signal: controller.signal })
 
     expect(getRequestInit().signal).toBe(controller.signal)
   })
 })
 
 describe('missing API key', () => {
-  it('short-circuits with missing_api_key and configuration guidance without making a request', async () => {
-    vi.stubEnv('VITE_CALCULATOR_API_KEY', '   ')
+  it.each(['', '   '])(
+    'short-circuits calculateExpression with missing_api_key for key %j without making a request',
+    async (apiKey) => {
+      const error = await captureError(calculate('1 + 1', { apiKey }))
 
-    const error = await captureError(calculateExpression('1 + 1'))
+      expect(error).toBeInstanceOf(ApiError)
+      expect(error).toMatchObject({ name: 'ApiError', status: 0, code: 'missing_api_key' })
+      expect(error.message).toMatch(/no api key is configured/i)
+      expect(error.message).toMatch(/enter an api key/i)
+      expect(error.message).not.toMatch(/VITE_/)
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('short-circuits verifyApiKey with a blank key without making a request', async () => {
+    const error = await captureError(verifyApiKey('   '))
 
     expect(error).toBeInstanceOf(ApiError)
-    expect(error).toMatchObject({ name: 'ApiError', status: 0, code: 'missing_api_key' })
-    expect(error.message).toMatch(/copy frontend\/\.env\.example/i)
-    expect(error.message).toMatch(/set VITE_CALCULATOR_API_KEY/i)
-    expect(error.message).toMatch(/restart the Vite dev server/i)
+    expect(error).toMatchObject({ status: 0, code: 'missing_api_key' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -191,7 +210,7 @@ describe('HTTP error mapping', () => {
       }),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({
@@ -211,7 +230,7 @@ describe('HTTP error mapping', () => {
       }),
     )
 
-    const error = await captureError(calculateExpression('(1+2))'))
+    const error = await captureError(calculate('(1+2))'))
 
     expect(error).toMatchObject({
       status: 400,
@@ -231,7 +250,7 @@ describe('HTTP error mapping', () => {
   ])('maps HTTP %i %s with the backend message verbatim', async (status, code, message) => {
     fetchMock.mockResolvedValue(jsonResponse(errorEnvelope(code, message), { status }))
 
-    const error = await captureError(calculateExpression('1 / 0'))
+    const error = await captureError(calculate('1 / 0'))
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status, code, message })
@@ -251,7 +270,7 @@ describe('HTTP error mapping', () => {
       }),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toMatchObject({
       status: 429,
@@ -273,7 +292,7 @@ describe('HTTP error mapping', () => {
       }),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error.status).toBe(429)
     expect(error.code).toBe('rate_limit_exceeded')
@@ -293,7 +312,7 @@ describe('HTTP error mapping', () => {
       }),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toMatchObject({ status: 429, code: 'rate_limit_exceeded' })
     expect(error.retryAfterSeconds).toBeUndefined()
@@ -307,7 +326,7 @@ describe('HTTP error mapping', () => {
       }),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toMatchObject({ status: 500, code: 'internal_error' })
     expect(error.retryAfterSeconds).toBeUndefined()
@@ -322,7 +341,7 @@ describe('HTTP error mapping', () => {
       }),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toMatchObject({
       status: 429,
@@ -340,7 +359,7 @@ describe('HTTP error mapping', () => {
       }),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toMatchObject({
       status: 500,
@@ -359,7 +378,7 @@ describe('HTTP error mapping', () => {
       }),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toMatchObject({
       status: 502,
@@ -374,7 +393,7 @@ describe('HTTP error mapping', () => {
       jsonResponse({ unexpected: true }, { status: 500, statusText: 'Internal Server Error' }),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toMatchObject({ status: 500, code: 'http_error' })
     expect(error.message).toBe('The API returned HTTP 500 (Internal Server Error).')
@@ -402,7 +421,7 @@ describe('HTTP error mapping', () => {
   ])('handles a malformed error envelope (%s)', async (_label, body, code, message) => {
     fetchMock.mockResolvedValue(jsonResponse(body, { status: 400, statusText: 'Bad Request' }))
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status: 400, code, message })
@@ -412,7 +431,7 @@ describe('HTTP error mapping', () => {
   it('maps fetch network failures to network_error with the API base URL', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status: 0, code: 'network_error' })
@@ -425,27 +444,27 @@ describe('HTTP error mapping', () => {
     const abortError = new DOMException('The request was aborted.', 'AbortError')
     fetchMock.mockRejectedValue(abortError)
 
-    await expect(calculateExpression('1 + 1')).rejects.toBe(abortError)
+    await expect(calculate('1 + 1')).rejects.toBe(abortError)
   })
 
   it('rethrows an AbortError raised while reading a 2xx response body', async () => {
     const abortError = new DOMException('The response body was aborted.', 'AbortError')
     fetchMock.mockResolvedValue(responseWithFailingBody(200, 'OK', abortError))
 
-    await expect(calculateExpression('1 + 1')).rejects.toBe(abortError)
+    await expect(calculate('1 + 1')).rejects.toBe(abortError)
   })
 
   it('rethrows an AbortError raised while reading an error response body', async () => {
     const abortError = new DOMException('The response body was aborted.', 'AbortError')
     fetchMock.mockResolvedValue(responseWithFailingBody(400, 'Bad Request', abortError))
 
-    await expect(calculateExpression('1 + 1')).rejects.toBe(abortError)
+    await expect(calculate('1 + 1')).rejects.toBe(abortError)
   })
 
   it('maps a non-abort body read failure on a 2xx response to invalid_response', async () => {
     fetchMock.mockResolvedValue(responseWithFailingBody(200, 'OK', new TypeError('stream interrupted')))
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status: 200, code: 'invalid_response' })
@@ -457,7 +476,7 @@ describe('HTTP error mapping', () => {
       responseWithFailingBody(503, 'Service Unavailable', new TypeError('stream interrupted')),
     )
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({
@@ -485,10 +504,153 @@ describe('HTTP error mapping', () => {
   ])('rejects a 2xx response with %s as invalid_response', async (_label, response) => {
     fetchMock.mockResolvedValue(response)
 
-    const error = await captureError(calculateExpression('1 + 1'))
+    const error = await captureError(calculate('1 + 1'))
 
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status: 200, code: 'invalid_response' })
     expect(error.message).toMatch(/could not read/i)
+  })
+})
+
+describe('verifyApiKey request', () => {
+  it('GETs /api/v1/ping with Accept and X-API-Key, and no body or Content-Type', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ message: 'pong' }))
+
+    await expect(verify()).resolves.toEqual({ message: 'pong' })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getRequestUrl()).toBe(PING_URL)
+    const init = getRequestInit()
+    expect(init.method).toBe('GET')
+    expect(init.body).toBeUndefined()
+    expect(init.signal).toBeNull()
+    const headers = new Headers(init.headers)
+    expect(headers.get('Accept')).toBe('application/json')
+    expect(headers.get('X-API-Key')).toBe(API_KEY)
+    expect(headers.get('Content-Type')).toBeNull()
+  })
+
+  it('trims a padded key before sending it', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ message: 'pong' }))
+
+    await verify(`  ${API_KEY}  `)
+
+    expect(new Headers(getRequestInit().headers).get('X-API-Key')).toBe(API_KEY)
+  })
+
+  it('passes the abort signal through to fetch', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ message: 'pong' }))
+    const controller = new AbortController()
+
+    await verify(API_KEY, { signal: controller.signal })
+
+    expect(getRequestInit().signal).toBe(controller.signal)
+  })
+
+  it('uses the default base URL when the environment variable is unset', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', '')
+    fetchMock.mockResolvedValue(jsonResponse({ message: 'pong' }))
+
+    await verify()
+
+    expect(getRequestUrl()).toBe('http://localhost:8080/api/v1/ping')
+  })
+
+  it('maps a 401 rejection to unauthorized without leaking the key', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(errorEnvelope('unauthorized', 'Missing or invalid API key'), {
+        status: 401,
+        statusText: 'Unauthorized',
+      }),
+    )
+
+    const error = await captureError(verify())
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({
+      status: 401,
+      code: 'unauthorized',
+      message: 'Missing or invalid API key',
+    })
+    expect(error.message).not.toContain(API_KEY)
+  })
+
+  it('captures Retry-After on a 429 rejection', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(errorEnvelope('rate_limit_exceeded', 'Rate limit exceeded. Try again later.'), {
+        status: 429,
+        statusText: 'Too Many Requests',
+        headers: { 'Retry-After': '15' },
+      }),
+    )
+
+    const error = await captureError(verify())
+
+    expect(error).toMatchObject({
+      status: 429,
+      code: 'rate_limit_exceeded',
+      retryAfterSeconds: 15,
+    })
+  })
+
+  it('maps a 500 rejection to internal_error', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(errorEnvelope('internal_error', 'Internal server error'), {
+        status: 500,
+        statusText: 'Internal Server Error',
+      }),
+    )
+
+    const error = await captureError(verify())
+
+    expect(error).toMatchObject({ status: 500, code: 'internal_error' })
+    expect(error.message).not.toContain(API_KEY)
+  })
+
+  it('maps fetch network failures to network_error with the API base URL', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+
+    const error = await captureError(verify())
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 0, code: 'network_error' })
+    expect(error.message).toContain(BASE_URL)
+    expect(error.message).not.toContain(API_KEY)
+  })
+
+  it('rethrows aborts from fetch instead of reporting network failures', async () => {
+    const abortError = new DOMException('The request was aborted.', 'AbortError')
+    fetchMock.mockRejectedValue(abortError)
+
+    await expect(verify()).rejects.toBe(abortError)
+  })
+
+  it('rethrows an AbortError raised while reading the ping response body', async () => {
+    const abortError = new DOMException('The response body was aborted.', 'AbortError')
+    fetchMock.mockResolvedValue(responseWithFailingBody(200, 'OK', abortError))
+
+    await expect(verify()).rejects.toBe(abortError)
+  })
+
+  it.each([
+    ['a non-JSON body', new Response('pong', { status: 200, statusText: 'OK' })],
+    ['an empty body', new Response('', { status: 200, statusText: 'OK' })],
+    ['a JSON null payload', jsonResponse(null)],
+    ['a missing message', jsonResponse({})],
+    ['a non-string message', jsonResponse({ message: 42 })],
+    ['a blank message', jsonResponse({ message: '   ' })],
+    ['a different message', jsonResponse({ message: 'nope' })],
+    ['a longer pong message', jsonResponse({ message: 'pong!' })],
+    ['a 200 HTML page (misconfigured proxy)', new Response('<html><body>OK</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })],
+    ['a 200 JSON array', jsonResponse(['pong'])],
+  ])('rejects a 2xx ping response with %s as invalid_response', async (_label, response) => {
+    fetchMock.mockResolvedValue(response)
+
+    const error = await captureError(verify())
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 200, code: 'invalid_response' })
+    expect(error.message).toMatch(/could not read/i)
+    expect(error.message).not.toContain(API_KEY)
   })
 })

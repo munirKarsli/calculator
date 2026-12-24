@@ -1,17 +1,25 @@
 /**
- * Transport layer for the calculator API: POST /api/v1/calculate.
+ * Transport layer for the calculator API:
+ *   - POST /api/v1/calculate — evaluate an expression (protected)
+ *   - GET  /api/v1/ping      — verify an API key     (protected)
  *
  * This module is the only place that talks to the backend. It reads the base
- * URL and the API key lazily on every call, sends the expression as JSON, and
- * normalises every failure into a typed `ApiError`.
+ * URL lazily from the environment, sends the API key explicitly in the
+ * `X-API-Key` header on every protected request, and normalises every failure
+ * into a typed `ApiError`.
  *
- * The API key is compiled into the browser bundle (Vite exposes `VITE_*`
- * variables to client code), so it is a demo credential, not a secret. It is
- * still never echoed into error messages.
+ * The API key is never read from a build-time environment variable and never
+ * compiled into the bundle: the user enters it in the API key dialog, it is
+ * verified with the ping endpoint, and then kept in sessionStorage. It is
+ * still a browser-side credential — anyone with access to the browser can read
+ * it — and it is never echoed into error messages.
  */
 
 const DEFAULT_BASE_URL = 'http://localhost:8080'
 const CALCULATE_PATH = '/api/v1/calculate'
+const PING_PATH = '/api/v1/ping'
+
+const MISSING_API_KEY_MESSAGE = 'No API key is configured. Enter an API key to continue.'
 
 export interface CalculateRequest {
   expression: string
@@ -22,8 +30,19 @@ export interface CalculateResponse {
   result: number
 }
 
+export interface PingResponse {
+  message: 'pong'
+}
+
 export interface CalculateOptions {
+  /** API key entered by the user; sent as X-API-Key. */
+  apiKey: string
   /** Optional abort signal so callers can cancel in-flight requests. */
+  signal?: AbortSignal
+}
+
+export interface VerifyApiKeyOptions {
+  /** Optional abort signal so callers can cancel an in-flight verification. */
   signal?: AbortSignal
 }
 
@@ -61,44 +80,50 @@ export function getApiBaseUrl(): string {
   return base.replace(/\/+$/, '') || DEFAULT_BASE_URL
 }
 
-function readCalculatorApiKey(): string {
-  return (import.meta.env.VITE_CALCULATOR_API_KEY ?? '').trim()
+interface JsonRequest {
+  method: 'GET' | 'POST'
+  path: string
+  apiKey: string
+  body?: string
+  signal?: AbortSignal | undefined
 }
 
 /**
- * Sends an expression to `POST /api/v1/calculate` and returns the API's echoed
- * expression and numeric result. No arithmetic is performed here or anywhere
- * else in the frontend.
+ * Sends one protected request and validates its JSON payload.
+ *
+ * `parse` returns null when the 2xx payload does not match the expected shape;
+ * that becomes an `invalid_response` ApiError. HTTP errors, network failures,
+ * and aborts are normalised the same way for every endpoint.
  */
-export async function calculateExpression(
-  expression: string,
-  options: CalculateOptions = {},
-): Promise<CalculateResponse> {
+async function requestJson<T>(
+  request: JsonRequest,
+  parse: (payload: unknown) => T | null,
+): Promise<T> {
   const baseUrl = getApiBaseUrl()
-  const apiKey = readCalculatorApiKey()
-
+  const apiKey = request.apiKey.trim()
   if (!apiKey) {
     throw new ApiError({
       status: 0,
       code: 'missing_api_key',
-      message:
-        'No calculator API key is configured. Copy frontend/.env.example to frontend/.env, set VITE_CALCULATOR_API_KEY, then restart the Vite dev server.',
+      message: MISSING_API_KEY_MESSAGE,
     })
   }
 
-  const requestBody: CalculateRequest = { expression }
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-API-Key': apiKey,
+  }
+  if (request.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
 
   let response: Response
   try {
-    response = await fetch(`${baseUrl}${CALCULATE_PATH}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'X-API-Key': apiKey,
-      },
-      body: JSON.stringify(requestBody),
-      signal: options.signal ?? null,
+    response = await fetch(`${baseUrl}${request.path}`, {
+      method: request.method,
+      headers,
+      ...(request.body !== undefined ? { body: request.body } : {}),
+      signal: request.signal ?? null,
     })
   } catch (error) {
     if (isAbortError(error)) {
@@ -116,7 +141,7 @@ export async function calculateExpression(
   }
 
   const payload = await readJson(response)
-  const parsed = parseCalculateResponse(payload)
+  const parsed = parse(payload)
   if (!parsed) {
     throw new ApiError({
       status: response.status,
@@ -126,6 +151,48 @@ export async function calculateExpression(
   }
 
   return parsed
+}
+
+/**
+ * Sends an expression to `POST /api/v1/calculate` and returns the API's echoed
+ * expression and numeric result. No arithmetic is performed here or anywhere
+ * else in the frontend.
+ */
+export async function calculateExpression(
+  expression: string,
+  options: CalculateOptions,
+): Promise<CalculateResponse> {
+  const requestBody: CalculateRequest = { expression }
+  return requestJson(
+    {
+      method: 'POST',
+      path: CALCULATE_PATH,
+      apiKey: options.apiKey,
+      body: JSON.stringify(requestBody),
+      signal: options.signal,
+    },
+    parseCalculateResponse,
+  )
+}
+
+/**
+ * Verifies an API key with `GET /api/v1/ping` (protected by the same auth as
+ * calculation). Resolves only on HTTP 200 with the exact `{"message":"pong"}`
+ * payload; any 401/429/5xx/network/malformed-2xx failure throws `ApiError`.
+ */
+export async function verifyApiKey(
+  apiKey: string,
+  options: VerifyApiKeyOptions = {},
+): Promise<PingResponse> {
+  return requestJson(
+    {
+      method: 'GET',
+      path: PING_PATH,
+      apiKey,
+      signal: options.signal,
+    },
+    parsePingResponse,
+  )
 }
 
 async function toHttpError(response: Response): Promise<ApiError> {
@@ -200,6 +267,15 @@ function parseCalculateResponse(payload: unknown): CalculateResponse | null {
     return null
   }
   return { expression, result }
+}
+
+function parsePingResponse(payload: unknown): PingResponse | null {
+  // Verification succeeds only for the exact contract response; a 200 from a
+  // misconfigured proxy or HTML fallback must not count as a verified key.
+  if (!isRecord(payload) || payload.message !== 'pong') {
+    return null
+  }
+  return { message: 'pong' }
 }
 
 function readRetryAfter(header: string | null): number | undefined {

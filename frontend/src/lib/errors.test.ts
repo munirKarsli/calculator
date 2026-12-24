@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { describeCalculationError, describeEmptyExpression } from './errors'
+import {
+  describeApiKeyRejectedAfterCalculation,
+  describeApiKeyVerificationError,
+  describeCalculationError,
+  describeEmptyApiKey,
+  describeEmptyExpression,
+  describeValidationIssue,
+} from './errors'
+import { validateExpressionSyntax } from './expressionValidator'
 import { ApiError } from '../services/calculatorApi'
 import type { ApiErrorInit } from '../services/calculatorApi'
 
@@ -37,21 +45,23 @@ describe('describeCalculationError', () => {
     expect(info.hint).toMatch(/reload/i)
   })
 
-  it('maps missing_api_key to configuration guidance', () => {
+  it('maps missing_api_key to dialog guidance naming CALCULATOR_API_KEY', () => {
     const info = describeCalculationError(
-      apiError({ status: 0, code: 'missing_api_key', message: 'No calculator API key is configured.' }),
+      apiError({ status: 0, code: 'missing_api_key', message: 'No API key is configured. Enter an API key to continue.' }),
     )
 
     expect(info).toMatchObject({
       tone: 'warning',
       title: 'API key not configured',
+      message: 'No API key is configured.',
       code: 'missing_api_key',
       status: 0,
       inputInvalid: false,
     })
-    expect(info.hint).toMatch(/copy frontend\/\.env\.example/i)
-    expect(info.hint).toMatch(/VITE_CALCULATOR_API_KEY/)
-    expect(info.hint).toMatch(/restart the Vite dev server/i)
+    expect(info.hint).toMatch(/Update API key/)
+    expect(info.hint).toMatch(/CALCULATOR_API_KEY/)
+    expect(info.hint).not.toMatch(/VITE_/)
+    expect(info.hint).not.toMatch(/frontend\/\.env\.example/i)
   })
 
   it('maps invalid_request to request-rejected guidance with the backend message', () => {
@@ -129,7 +139,7 @@ describe('describeCalculationError', () => {
     expect(info.message).toMatch(/try again in 30s/i)
   })
 
-  it('maps 401 to env-key guidance naming both variables', () => {
+  it('maps 401 to dialog guidance naming CALCULATOR_API_KEY and Update API key, not env vars', () => {
     const info = describeCalculationError(
       apiError({ status: 401, code: 'unauthorized', message: 'Missing or invalid API key' }),
     )
@@ -140,9 +150,10 @@ describe('describeCalculationError', () => {
       status: 401,
       inputInvalid: false,
     })
-    expect(info.hint).toMatch(/VITE_CALCULATOR_API_KEY/)
     expect(info.hint).toMatch(/CALCULATOR_API_KEY/)
-    expect(info.hint).toMatch(/restart the Vite dev server/i)
+    expect(info.hint).toMatch(/Update API key/)
+    expect(info.hint).not.toMatch(/VITE_/)
+    expect(info.hint).not.toMatch(/restart the Vite dev server/i)
   })
 
   it('maps 500 to a server-side hint', () => {
@@ -373,8 +384,235 @@ describe('describeCalculationError', () => {
       apiError({ status: 400, code: 'mystery_code', message: 'Unknown error code' }),
     ]
     for (const error of serviceErrors) {
-      expect(describeCalculationError(error).inputInvalid).toBe(false)
+      const info = describeCalculationError(error)
+      expect(info.inputInvalid).toBe(false)
+      expect(info.position).toBeUndefined()
+      expect(info.selection).toBeUndefined()
     }
     expect(describeCalculationError(new Error('boom')).inputInvalid).toBe(false)
+  })
+})
+
+describe('describeValidationIssue', () => {
+  it('maps an empty expression to the friendly prompt with a collapsed caret at the end', () => {
+    const issue = validateExpressionSyntax('   ')
+    expect(issue).not.toBeNull()
+    if (!issue) return
+
+    const info = describeValidationIssue(issue, '   ')
+
+    expect(info).toMatchObject({
+      tone: 'info',
+      title: 'Enter an expression',
+      inputInvalid: true,
+      position: 0,
+      selection: { start: 3, end: 3 },
+    })
+    expect(info.code).toBeUndefined()
+    expect(info.status).toBeUndefined()
+  })
+
+  it('maps a syntax error to Invalid expression with the Go message, position, and selection', () => {
+    const issue = validateExpressionSyntax('(1 + 2))')
+    expect(issue).not.toBeNull()
+    if (!issue) return
+
+    const info = describeValidationIssue(issue, '(1 + 2))')
+
+    expect(info).toMatchObject({
+      tone: 'danger',
+      title: 'Invalid expression',
+      message: "Unexpected token ')' at position 8",
+      inputInvalid: true,
+      position: 8,
+      selection: { start: 7, end: 8 },
+    })
+    expect(info.hint).toMatch(/parentheses, operators, and function calls/i)
+    expect(info.code).toBeUndefined()
+    expect(info.status).toBeUndefined()
+  })
+
+  it('maps a literal overflow to Number too large without HTTP/code context', () => {
+    const expression = `${'9'.repeat(309)}`
+    const issue = validateExpressionSyntax(expression)
+    expect(issue).not.toBeNull()
+    if (!issue) return
+
+    const info = describeValidationIssue(issue, expression)
+
+    expect(info).toMatchObject({
+      tone: 'danger',
+      title: 'Number too large',
+      message: 'Number is out of range for float64 at position 1',
+      inputInvalid: true,
+      position: 1,
+      selection: { start: 0, end: 1 },
+    })
+    expect(info.hint).toMatch(/64-bit float/i)
+    expect(info.code).toBeUndefined()
+    expect(info.status).toBeUndefined()
+  })
+
+  it('maps the rune position of an astral-prefixed expression to the right UTF-16 selection', () => {
+    const expression = '𝕏 + @'
+    expect(expression.length).toBe(6)
+    const issue = validateExpressionSyntax(expression)
+    expect(issue).not.toBeNull()
+    if (!issue) return
+
+    const info = describeValidationIssue(issue, expression)
+
+    expect(info.position).toBe(5)
+    expect(info.selection).toEqual({ start: 5, end: 6 })
+    expect(expression.slice(5, 6)).toBe('@')
+  })
+
+  it('selects an astral rune with both UTF-16 units', () => {
+    const expression = '😀 + 1'
+    const issue = validateExpressionSyntax(expression)
+    expect(issue).not.toBeNull()
+    if (!issue) return
+
+    const info = describeValidationIssue(issue, expression)
+
+    expect(info.position).toBe(1)
+    expect(info.selection).toEqual({ start: 0, end: 2 })
+  })
+
+  it('collapses the caret at the end for an unexpected-EOF issue', () => {
+    const expression = '1 + ('
+    const issue = validateExpressionSyntax(expression)
+    expect(issue).not.toBeNull()
+    if (!issue) return
+
+    const info = describeValidationIssue(issue, expression)
+
+    expect(info.position).toBe(6)
+    expect(info.message).toBe('Unexpected end of expression at position 6')
+    expect(info.selection).toEqual({ start: 5, end: 5 })
+  })
+})
+
+describe('API key dialog copy', () => {
+  it('describes an empty key locally without HTTP/code context', () => {
+    const info = describeEmptyApiKey()
+
+    expect(info).toMatchObject({
+      tone: 'info',
+      title: 'Enter an API key',
+      inputInvalid: true,
+    })
+    expect(info.message).toMatch(/CALCULATOR_API_KEY/)
+    expect(info.hint).toMatch(/verified/i)
+    expect(info.code).toBeUndefined()
+    expect(info.status).toBeUndefined()
+  })
+
+  it('describes a calculation 401 that cleared the stored key', () => {
+    const info = describeApiKeyRejectedAfterCalculation()
+
+    expect(info).toMatchObject({
+      tone: 'danger',
+      title: 'API key rejected',
+      inputInvalid: false,
+    })
+    expect(info.message).toMatch(/rejected the stored key/i)
+    expect(info.message).toMatch(/CALCULATOR_API_KEY/)
+    expect(info.hint).toMatch(/removed from this browser session/i)
+    expect(info.hint).toMatch(/Update API key/)
+    expect(info.code).toBeUndefined()
+    expect(info.status).toBeUndefined()
+  })
+
+  it('maps a verification 401 to API key rejected and marks the key input invalid', () => {
+    const info = describeApiKeyVerificationError(
+      apiError({ status: 401, code: 'unauthorized', message: 'Missing or invalid API key' }),
+    )
+
+    expect(info).toMatchObject({
+      tone: 'danger',
+      title: 'API key rejected',
+      message: 'The API rejected that key.',
+      code: 'unauthorized',
+      status: 401,
+      inputInvalid: true,
+    })
+    expect(info.hint).toMatch(/CALCULATOR_API_KEY/)
+    expect(info.hint).toMatch(/try again/i)
+    expect(info.hint).not.toMatch(/Update API key/)
+    expect(info.hint).not.toMatch(/VITE_/)
+  })
+
+  it('maps a verification 429 to rate-limit guidance, not a bad-key message', () => {
+    const info = describeApiKeyVerificationError(
+      apiError({
+        status: 429,
+        code: 'rate_limit_exceeded',
+        message: 'Rate limit exceeded. Try again later.',
+        retryAfterSeconds: 30,
+      }),
+    )
+
+    expect(info).toMatchObject({
+      tone: 'warning',
+      title: 'Rate limit reached',
+      message: 'Too many requests. Try again in 30s.',
+      status: 429,
+      inputInvalid: false,
+    })
+    expect(info.title).not.toMatch(/rejected/i)
+    expect(info.hint).toMatch(/per client IP/i)
+  })
+
+  it('maps verification network, 5xx, and malformed-2xx failures without marking input invalid', () => {
+    const network = describeApiKeyVerificationError(
+      apiError({ status: 0, code: 'network_error', message: 'Could not reach the API at https://calc.example.test.' }),
+    )
+    expect(network).toMatchObject({ title: 'Cannot reach the API', inputInvalid: false })
+    expect(network.hint).toMatch(/go backend is running/i)
+
+    const server = describeApiKeyVerificationError(
+      apiError({ status: 500, code: 'internal_error', message: 'Internal server error' }),
+    )
+    expect(server).toMatchObject({ title: 'Server error', inputInvalid: false })
+    expect(server.message).toMatch(/while verifying the key/i)
+    expect(server.hint).toMatch(/server-side/i)
+
+    const malformed = describeApiKeyVerificationError(
+      apiError({ status: 200, code: 'invalid_response', message: 'The API returned a response that the app could not read.' }),
+    )
+    expect(malformed).toMatchObject({
+      title: 'Unexpected response',
+      message: 'The API answered, but not with a key verification response.',
+      status: 200,
+      inputInvalid: false,
+    })
+    expect(malformed.hint).toMatch(/VITE_API_BASE_URL/)
+  })
+
+  it('uses verification-specific copy for 404 and 405', () => {
+    const notFound = describeApiKeyVerificationError(
+      apiError({ status: 404, code: 'not_found', message: 'Resource not found' }),
+    )
+    expect(notFound.message).toMatch(/verification endpoint was not found/i)
+    expect(notFound.message).toContain('https://calc.example.test')
+
+    const method = describeApiKeyVerificationError(
+      apiError({ status: 405, code: 'method_not_allowed', message: 'Method not allowed' }),
+    )
+    expect(method.message).toMatch(/GET \/api\/v1\/ping/)
+  })
+
+  it('maps a missing key to the empty-key message and unknown throwables to generic copy', () => {
+    expect(
+      describeApiKeyVerificationError(
+        apiError({ status: 0, code: 'missing_api_key', message: 'No API key is configured.' }),
+      ),
+    ).toMatchObject({ title: 'Enter an API key', inputInvalid: true })
+
+    expect(describeApiKeyVerificationError(new Error('boom'))).toMatchObject({
+      title: 'Something went wrong',
+      inputInvalid: false,
+    })
   })
 })

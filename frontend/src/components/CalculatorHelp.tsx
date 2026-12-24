@@ -1,3 +1,5 @@
+import { KeyIcon } from './Icons'
+
 interface SyntaxNote {
   token: string
   description: string
@@ -12,8 +14,8 @@ const SYNTAX_NOTES: SyntaxNote[] = [
 ]
 
 /**
- * Compact syntax cheat sheet. The demo-credential disclosure lives in the page
- * footer, so it is visible without opening any help panel.
+ * Compact syntax cheat sheet plus the honest session-key disclosure (the same
+ * caveat also appears in the page footer and the API key dialog).
  */
 export function CalculatorHelp() {
   return (
@@ -33,7 +35,7 @@ export function CalculatorHelp() {
           How it works
         </h2>
         <p className="mt-1.5 text-[13px] leading-relaxed text-slate-400">
-          Your expression is sent to{' '}
+          Syntax is checked in your browser, then your expression is sent to{' '}
           <code className="font-mono text-[11px] text-slate-300">POST /api/v1/calculate</code> and evaluated by the
           Go engine — no math runs in the browser.
         </p>
@@ -55,6 +57,18 @@ export function CalculatorHelp() {
           Explicit operators only: write <code className="font-mono text-[11px] text-slate-300">2 * (3)</code>, not{' '}
           <code className="font-mono text-[11px] text-slate-300">2(3)</code>.{' '}
           <code className="font-mono text-[11px] text-slate-300">sqrt</code> is the only function.
+        </p>
+
+        <p className="mt-4 flex items-start gap-2 rounded-xl border border-amber-200/15 bg-amber-300/[0.05] p-3 text-[11.5px] leading-relaxed text-amber-50/80">
+          <KeyIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-200" />
+          <span>
+            <span className="font-medium text-amber-100">Your API key:</span> verified with{' '}
+            <code className="font-mono text-[11px] text-amber-50/90">GET /api/v1/ping</code>, then kept in this
+            browser&apos;s <code className="font-mono text-[11px] text-amber-50/90">sessionStorage</code> for this
+            session and sent as <code className="font-mono text-[11px] text-amber-50/90">X-API-Key</code>. It is
+            never built into the bundle, but anyone with access to this browser or its devtools can read it —
+            use a demo key, not a production secret.
+          </span>
         </p>
       </div>
     </section>

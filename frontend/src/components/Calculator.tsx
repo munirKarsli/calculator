@@ -18,25 +18,38 @@ function prefersCoarsePointer(): boolean {
   )
 }
 
+export interface CalculatorProps {
+  /** Session API key, passed explicitly to the service. */
+  apiKey: string
+  /** Called when the API rejects the key (401): clears the key and opens the dialog. */
+  onKeyRejected: () => void
+}
+
 /**
  * Expression calculator workspace.
  *
  * Owns the expression text, caret-aware keypad insertion, and the calculation
- * lifecycle (via `useCalculation`). Every result comes from the Go API — the
- * only string math here is slicing the expression to insert or delete tokens.
+ * lifecycle (via `useCalculation`). Every result and every arithmetic error
+ * comes from the Go API — the only local expression processing is syntax
+ * validation (no evaluation) and slicing the text to insert/delete tokens.
  */
-export function Calculator() {
+export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
   const [expression, setExpression] = useState('')
   const [isCoarsePointer] = useState(prefersCoarsePointer)
-  const { status, result, error, isCalculating, calculate, reset } = useCalculation()
+  const { status, result, error, isCalculating, calculate, reset } = useCalculation({
+    apiKey,
+    onUnauthorized: onKeyRejected,
+  })
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const pendingCaretRef = useRef<number | null>(null)
 
-  // Only expression-level failures mark the field itself as invalid; auth,
-  // rate-limit, network and server errors still describe the field through the
-  // alert, but they are not the user's input's fault.
+  // Only expression-level failures mark the field itself as invalid (local
+  // syntax/overflow errors and backend expression errors); auth, rate-limit,
+  // network and server errors still describe the field through the alert, but
+  // they are not the user's input's fault.
   const hasError = status === 'error' && error !== null
   const expressionInvalid = status === 'error' && error?.inputInvalid === true
+  const validationSelection = status === 'error' && error ? (error.selection ?? null) : null
 
   // Restore the caret after a token is inserted or deleted. Runs after React
   // commits the new value so the browser does not move the caret to the end.
@@ -46,6 +59,18 @@ export function Calculator() {
     pendingCaretRef.current = null
     inputRef.current?.setSelectionRange(caret, caret)
   }, [expression])
+
+  // Local syntax errors carry a UTF-16 selection range (mapped from the Go
+  // rune position) so the offending rune — or the end of the field for EOF or
+  // empty submits — is highlighted. Backend, auth, rate-limit, and network
+  // errors carry no selection and never move the caret.
+  useLayoutEffect(() => {
+    if (!validationSelection) return
+    const input = inputRef.current
+    if (!input) return
+    input.focus()
+    input.setSelectionRange(validationSelection.start, validationSelection.end)
+  }, [validationSelection])
 
   // Pointer clicks on keys never steal focus from the field, so the caret is
   // still there. Keyboard users tabbing through the keypad keep their place on
@@ -165,7 +190,14 @@ export function Calculator() {
 
           <div className="relative">
             {/* Display: expression field + result */}
-            <div className="rounded-2xl border border-white/10 bg-black/30 p-4 transition-colors focus-within:border-teal-300/50 focus-within:ring-2 focus-within:ring-teal-300/25 sm:p-5">
+            <div
+              data-invalid={expressionInvalid || undefined}
+              className={`rounded-2xl border bg-black/30 p-4 transition-colors sm:p-5 ${
+                expressionInvalid
+                  ? 'border-rose-300/40 focus-within:border-rose-300/60 focus-within:ring-2 focus-within:ring-rose-300/20'
+                  : 'border-white/10 focus-within:border-teal-300/50 focus-within:ring-2 focus-within:ring-teal-300/25'
+              }`}
+            >
               <ExpressionInput
                 id="expression-input"
                 value={expression}
@@ -201,8 +233,8 @@ export function Calculator() {
             <p className="mt-4 flex items-start gap-2 text-[12px] leading-relaxed text-slate-400">
               <CheckCircleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-300" />
               <span>
-                Evaluated by the Go API — no math runs in the browser. Press <Kbd>Enter</Kbd> or <Kbd>=</Kbd> to
-                calculate; <span className="text-slate-300">Clear</span> resets everything.
+                Syntax is checked in your browser; the Go API does the math. Press <Kbd>Enter</Kbd> or <Kbd>=</Kbd>{' '}
+                to calculate; <span className="text-slate-300">Clear</span> resets everything.
               </span>
             </p>
           </div>

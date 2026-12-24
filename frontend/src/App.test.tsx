@@ -1,10 +1,14 @@
+import { StrictMode } from 'react'
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { API_KEY_STORAGE_KEY } from './lib/apiKeyStorage'
 
 const BASE_URL = 'http://localhost:8080'
 const API_KEY = 'test-calculator-key'
+const NEW_KEY = 'rotated-test-key'
 const CALCULATE_URL = `${BASE_URL}/api/v1/calculate`
+const PING_URL = `${BASE_URL}/api/v1/ping`
 
 const REQUIRED_EXAMPLES = [
   '(5 + 3) * 2',
@@ -43,6 +47,7 @@ const KEYPAD_BUTTON_NAMES = [
 /** Backend error responses, in the real backend's status/code/message pairs. */
 const ERROR_CASES = [
   {
+    expression: '2 + 2',
     status: 400,
     code: 'invalid_expression',
     title: 'Invalid expression',
@@ -50,6 +55,7 @@ const ERROR_CASES = [
     inputInvalid: true,
   },
   {
+    expression: '1 / 0',
     status: 400,
     code: 'division_by_zero',
     title: 'Division by zero',
@@ -57,13 +63,15 @@ const ERROR_CASES = [
     inputInvalid: true,
   },
   {
+    expression: 'sqrt(-4)',
     status: 400,
     code: 'domain_error',
     title: 'Math domain error',
-    message: 'Negative base requires an integer exponent at position 6',
+    message: 'Square root of a negative number at position 1',
     inputInvalid: true,
   },
   {
+    expression: '10 ^ 309',
     status: 400,
     code: 'numeric_overflow',
     title: 'Number too large',
@@ -71,6 +79,7 @@ const ERROR_CASES = [
     inputInvalid: true,
   },
   {
+    expression: '2 + 2',
     status: 400,
     code: 'invalid_request',
     title: 'Request rejected',
@@ -78,6 +87,7 @@ const ERROR_CASES = [
     inputInvalid: false,
   },
   {
+    expression: '2 + 2',
     status: 413,
     code: 'payload_too_large',
     title: 'Expression too long',
@@ -85,11 +95,107 @@ const ERROR_CASES = [
     inputInvalid: true,
   },
   {
+    expression: '2 + 2',
     status: 415,
     code: 'unsupported_media_type',
     title: 'Unsupported request format',
     message: 'Content-Type must be application/json',
     inputInvalid: false,
+  },
+] as const
+
+/**
+ * Syntactically valid expressions whose failures are semantic. They must pass
+ * the local validator and reach the backend, which owns all evaluation errors.
+ */
+const SEMANTIC_CASES = [
+  {
+    expression: '1 / 0',
+    code: 'division_by_zero',
+    title: 'Division by zero',
+    message: 'Division by zero at position 3',
+  },
+  {
+    expression: 'sqrt(-4)',
+    code: 'domain_error',
+    title: 'Math domain error',
+    message: 'Square root of a negative number at position 1',
+  },
+  {
+    expression: '10 ^ 309',
+    code: 'numeric_overflow',
+    title: 'Number too large',
+    message: 'Numeric overflow at position 4',
+  },
+  {
+    expression: '0 ^ -1',
+    code: 'division_by_zero',
+    title: 'Division by zero',
+    message: 'Division by zero: zero raised to a negative power at position 3',
+  },
+  {
+    expression: '(-8) ^ (1/3)',
+    code: 'domain_error',
+    title: 'Math domain error',
+    message: 'Negative base requires an integer exponent at position 6',
+  },
+] as const
+
+/** Local syntax rejections with Go-compatible messages and UTF-16 highlights. */
+const VALIDATION_CASES = [
+  {
+    expression: '2 + * 3',
+    message: "Unexpected token '*' at position 5",
+    start: 4,
+    end: 5,
+  },
+  {
+    expression: '(1 + 2',
+    message: "Expected ')' at position 7",
+    start: 6,
+    end: 6,
+  },
+  {
+    expression: '1.2.3',
+    message: 'Invalid number: multiple decimal points at position 4',
+    start: 3,
+    end: 4,
+  },
+  {
+    expression: 'sin(1)',
+    message: "Unknown function or identifier 'sin' at position 1",
+    start: 0,
+    end: 1,
+  },
+  {
+    expression: '2(3)',
+    message: "Unexpected token '(' at position 2",
+    start: 1,
+    end: 2,
+  },
+  {
+    expression: 'sqrt(9',
+    message: "Expected ')' at position 7",
+    start: 6,
+    end: 6,
+  },
+  {
+    expression: '1e3',
+    message: "Unexpected token 'e3' at position 2",
+    start: 1,
+    end: 2,
+  },
+  {
+    expression: '1 + (',
+    message: 'Unexpected end of expression at position 6',
+    start: 5,
+    end: 5,
+  },
+  {
+    expression: '@',
+    message: "Invalid character '@' at position 1",
+    start: 0,
+    end: 1,
   },
 ] as const
 
@@ -142,6 +248,10 @@ function getRequestInit(index = 0): RequestInit {
   return init
 }
 
+function getRequestHeader(name: string, index = 0): string | null {
+  return new Headers(getRequestInit(index).headers).get(name)
+}
+
 function requestExpression(init: RequestInit | undefined): string {
   const parsed: unknown = JSON.parse(String(init?.body))
   if (!isRecord(parsed) || typeof parsed.expression !== 'string') {
@@ -161,17 +271,46 @@ function deferred<T>() {
 }
 
 type CalculateHandler = (expression: string, init?: RequestInit) => Response | Promise<Response>
+type PingHandler = (apiKey: string, init?: RequestInit) => Response | Promise<Response>
 
-function mockCalculate(handler?: CalculateHandler) {
-  const route: CalculateHandler = handler ?? ((expression) => jsonResponse({ expression, result: 16 }))
+interface BackendHandlers {
+  calculate?: CalculateHandler
+  ping?: PingHandler
+}
+
+function mockBackend(handlers: BackendHandlers = {}) {
+  const calculateRoute: CalculateHandler =
+    handlers.calculate ?? ((expression) => jsonResponse({ expression, result: 16 }))
+  const pingRoute: PingHandler = handlers.ping ?? (() => jsonResponse({ message: 'pong' }))
 
   fetchMock.mockImplementation(async (input, init) => {
     const url = getUrl(input)
-    if (url !== CALCULATE_URL || init?.method !== 'POST') {
-      throw new Error(`Unexpected request in test: ${init?.method ?? 'GET'} ${url}`)
+    const headers = new Headers(init?.headers)
+    if (url === PING_URL && init?.method === 'GET') {
+      return pingRoute(headers.get('X-API-Key') ?? '', init)
     }
-    return route(requestExpression(init), init)
+    if (url === CALCULATE_URL && init?.method === 'POST') {
+      return calculateRoute(requestExpression(init), init)
+    }
+    throw new Error(`Unexpected request in test: ${init?.method ?? 'GET'} ${url}`)
   })
+}
+
+function mockCalculate(handler?: CalculateHandler) {
+  mockBackend(handler ? { calculate: handler } : {})
+}
+
+function seedStoredKey(key = API_KEY): void {
+  sessionStorage.setItem(API_KEY_STORAGE_KEY, key)
+}
+
+function clearStoredKey(): void {
+  sessionStorage.clear()
+  localStorage.clear()
+}
+
+function storedKey(): string | null {
+  return sessionStorage.getItem(API_KEY_STORAGE_KEY)
 }
 
 function lastRequestBody(): { expression: string } {
@@ -208,16 +347,73 @@ function getExampleButton(expression: string): HTMLElement {
   return screen.getByRole('button', { name: `Use example: ${expression}` })
 }
 
+// --- API key dialog helpers -------------------------------------------------
+
+function getDialog(): HTMLElement {
+  return screen.getByRole('dialog')
+}
+
+function queryDialog(): HTMLElement | null {
+  return screen.queryByRole('dialog')
+}
+
+function getKeyInput(): HTMLInputElement {
+  return within(getDialog()).getByLabelText<HTMLInputElement>('API key')
+}
+
+function getSubmitButton(): HTMLElement {
+  return within(getDialog()).getByRole('button', { name: /submit/i })
+}
+
+function getVerifyingButton(): HTMLElement {
+  return within(getDialog()).getByRole('button', { name: /verifying/i })
+}
+
+function getRestoreButton(): HTMLElement {
+  return within(getDialog()).getByRole('button', { name: 'Restore current key' })
+}
+
+function typeApiKey(value: string): HTMLInputElement {
+  const input = getKeyInput()
+  fireEvent.change(input, { target: { value } })
+  return input
+}
+
+function submitApiKey(): void {
+  fireEvent.click(getSubmitButton())
+}
+
+function submitKeyForm(): void {
+  const form = getKeyInput().closest('form')
+  if (!form) {
+    throw new Error('API key form was not found')
+  }
+  fireEvent.submit(form)
+}
+
+function getModalAlert(): HTMLElement {
+  return within(getDialog()).getByRole('alert')
+}
+
+function getHeaderUpdateButton(): HTMLElement {
+  return screen.getByRole('button', { name: 'Update API key' })
+}
+
+function getHeaderSetButton(): HTMLElement {
+  return screen.getByRole('button', { name: 'Set API key' })
+}
+
 beforeEach(() => {
   vi.stubEnv('VITE_API_BASE_URL', BASE_URL)
-  vi.stubEnv('VITE_CALCULATOR_API_KEY', API_KEY)
+  clearStoredKey()
+  seedStoredKey()
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
 })
 
 describe('calculator page', () => {
-  it('renders one h1, landmarks, the expression field, full keypad, examples, and the demo-key disclosure', () => {
-    mockCalculate()
+  it('renders one h1, landmarks, the expression field, full keypad, examples, configured key status, and the session-key disclosures', () => {
+    mockBackend()
     render(<App />)
 
     const headings = screen.getAllByRole('heading', { level: 1 })
@@ -235,11 +431,19 @@ describe('calculator page', () => {
     expect(skipLink).toHaveAttribute('href', '#main')
     expect(document.getElementById('main')).toBeInTheDocument()
 
+    // A stored session key configures the app without opening the dialog or
+    // making any request (keys are only stored after verification).
+    expect(queryDialog()).toBeNull()
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    expect(screen.queryByText('API key required')).not.toBeInTheDocument()
+    expect(getHeaderUpdateButton()).toBeInTheDocument()
+
     const input = getExpressionInput()
     expect(input).toHaveAttribute('placeholder', 'e.g. (5 + 3) * 2')
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
     expect(document.activeElement).toBe(input)
+    expect(input.closest('[inert]')).toBeNull()
 
     const keypad = getKeypad()
     expect(within(keypad).getAllByRole('button')).toHaveLength(KEYPAD_BUTTON_NAMES.length)
@@ -258,15 +462,22 @@ describe('calculator page', () => {
     expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
 
     const text = document.body.textContent ?? ''
-    expect(text).toMatch(/VITE_CALCULATOR_API_KEY/)
-    expect(text).toMatch(/not a secret/i)
-    expect(text).toMatch(/visible to anyone/i)
+    // Honest session-key copy in footer and help; no build-time credential claims.
+    expect(text).toMatch(/Session key:/)
+    expect(text).toMatch(/sessionStorage/)
+    expect(text).toMatch(/never compiled into the bundle/i)
+    expect(text).toMatch(/devtools/i)
+    expect(text).toMatch(/demo key, not a production secret/i)
+    expect(text).toMatch(/Your API key:/)
+    expect(text).toMatch(/GET \/api\/v1\/ping/)
+    expect(text).toMatch(/X-API-Key/)
+    expect(text).not.toMatch(/VITE_[A-Z_]*KEY/)
     expect(text).not.toContain(API_KEY)
 
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('submits with Enter, sends the exact expression, and shows the API result instead of local math', async () => {
+  it('submits with Enter, sends the exact expression and session key, and shows the API result instead of local math', async () => {
     // The real answer to (5 + 3) * 2 is 16; the mocked API deliberately returns
     // 987.5. Seeing 987.5 proves the displayed result comes from the API and is
     // never computed in the browser.
@@ -296,6 +507,7 @@ describe('calculator page', () => {
     expect(headers.get('X-API-Key')).toBe(API_KEY)
     expect(lastRequestBody()).toEqual({ expression: '(5 + 3) * 2' })
     expect(document.body.textContent).not.toContain(API_KEY)
+    expect(queryDialog()).toBeNull()
   })
 
   it('accepts free typing with decimals, parentheses, and extra whitespace, sending it unchanged', async () => {
@@ -313,7 +525,7 @@ describe('calculator page', () => {
     expect(region.textContent).toContain(rawExpression)
   })
 
-  it('submits with the Calculate (=) button', async () => {
+  it('submits with the Calculate (=) button using the session key', async () => {
     mockCalculate((expression) => jsonResponse({ expression, result: 42 }))
     render(<App />)
 
@@ -323,10 +535,11 @@ describe('calculator page', () => {
     const region = getResultRegion()
     expect(await within(region).findByText('42')).toBeInTheDocument()
     expect(lastRequestBody()).toEqual({ expression: '6 * 7' })
+    expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('treats the keyboard = key as submit without inserting it', async () => {
+  it('treats the keyboard = key as submit without inserting it and sends the session key', async () => {
     mockCalculate((expression) => jsonResponse({ expression, result: 21 }))
     render(<App />)
 
@@ -341,6 +554,7 @@ describe('calculator page', () => {
     expect(await within(region).findByText('21')).toBeInTheDocument()
     expect(input).toHaveValue('3 * 7')
     expect(lastRequestBody()).toEqual({ expression: '3 * 7' })
+    expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
@@ -380,7 +594,7 @@ describe('calculator page', () => {
     ['2 ^ 3 + 10', 18.5],
     ['(15 + 5) / 2', 10.25],
   ] as const)(
-    'clicking the example "%s" fills the field and calculates through the API',
+    'clicking the example "%s" fills the field and calculates through the API with the session key',
     async (expression, apiResult) => {
       mockCalculate((submitted) => jsonResponse({ expression: submitted, result: apiResult }))
       render(<App />)
@@ -394,12 +608,13 @@ describe('calculator page', () => {
       expect(input.selectionStart).toBe(expression.length)
       expect(within(region).getByText(expression)).toBeInTheDocument()
       expect(lastRequestBody()).toEqual({ expression })
+      expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
       expect(fetchMock).toHaveBeenCalledTimes(1)
     },
   )
 
   it('inserts every digit and the decimal point from the keypad without calculating', () => {
-    mockCalculate()
+    mockBackend()
     render(<App />)
 
     const input = getExpressionInput()
@@ -418,7 +633,7 @@ describe('calculator page', () => {
   })
 
   it('inserts operators, parentheses, sqrt(, %, and ^ from the keypad as literal tokens', () => {
-    mockCalculate()
+    mockBackend()
     render(<App />)
 
     const input = getExpressionInput()
@@ -452,7 +667,7 @@ describe('calculator page', () => {
   })
 
   it('inserts at the caret, deletes selection-aware with backspace, and clears', () => {
-    mockCalculate()
+    mockBackend()
     render(<App />)
 
     const input = typeExpression('2+3')
@@ -491,11 +706,12 @@ describe('calculator page', () => {
   })
 
   it('clears a previous result or error as soon as the expression is edited', async () => {
-    mockCalculate((expression) =>
-      expression === 'bad'
-        ? errorResponse(400, 'invalid_expression', 'Unexpected token at position 2')
-        : jsonResponse({ expression, result: 4 }),
-    )
+    mockBackend({
+      calculate: (expression) =>
+        expression === '1 / 0'
+          ? errorResponse(400, 'division_by_zero', 'Division by zero at position 3')
+          : jsonResponse({ expression, result: 4 }),
+    })
     render(<App />)
 
     const region = getResultRegion()
@@ -507,24 +723,27 @@ describe('calculator page', () => {
     expect(within(region).queryByText('4')).not.toBeInTheDocument()
     expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
 
-    typeExpression('bad')
+    typeExpression('1 / 0')
     pressEnter()
     expect(await screen.findByRole('alert')).toBeInTheDocument()
 
-    typeExpression('bad!')
+    typeExpression('1 / 0!')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
-    expect(getExpressionInput()).not.toHaveAttribute('aria-invalid')
-    expect(getExpressionInput()).toHaveAttribute('aria-describedby', 'expression-input-hint')
+    const input = getExpressionInput()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
+    expect(input.closest('[data-invalid]')).toBeNull()
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('resets the expression, result, and error with Clear', async () => {
-    mockCalculate((expression) =>
-      expression === 'bad'
-        ? errorResponse(400, 'division_by_zero', 'Division by zero at position 3')
-        : jsonResponse({ expression, result: 4 }),
-    )
+    mockBackend({
+      calculate: (expression) =>
+        expression === '1 / 0'
+          ? errorResponse(400, 'division_by_zero', 'Division by zero at position 3')
+          : jsonResponse({ expression, result: 4 }),
+    })
     render(<App />)
 
     const input = getExpressionInput()
@@ -539,7 +758,7 @@ describe('calculator page', () => {
     expect(within(region).queryByText('4')).not.toBeInTheDocument()
     expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
 
-    typeExpression('bad')
+    typeExpression('1 / 0')
     pressEnter()
     expect(await screen.findByRole('alert')).toBeInTheDocument()
 
@@ -551,14 +770,14 @@ describe('calculator page', () => {
   })
 })
 
-describe('calculation errors', () => {
+describe('calculation errors from the backend', () => {
   it.each(ERROR_CASES)(
-    'shows "$title" for HTTP $status $code with the backend message verbatim',
-    async ({ status: httpStatus, code, title, message, inputInvalid }) => {
+    'shows "$title" for HTTP $status $code with the backend message verbatim after sending a valid expression',
+    async ({ expression, status: httpStatus, code, title, message, inputInvalid }) => {
       mockCalculate(() => errorResponse(httpStatus, code, message))
       render(<App />)
 
-      typeExpression('(1+2))')
+      const input = typeExpression(expression)
       pressEnter()
 
       const alert = await screen.findByRole('alert')
@@ -572,43 +791,50 @@ describe('calculation errors', () => {
       expect(status).not.toContainElement(alert)
       expect(alert).toHaveAttribute('id', 'calculation-error')
       // Only expression-level failures mark the field invalid; all errors describe it.
-      const input = getExpressionInput()
       expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
       if (inputInvalid) {
         expect(input).toHaveAttribute('aria-invalid', 'true')
+        expect(input.closest('[data-invalid]')).toHaveAttribute('data-invalid', 'true')
       } else {
         expect(input).not.toHaveAttribute('aria-invalid')
+        expect(input.closest('[data-invalid]')).toBeNull()
       }
       expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+      expect(requestExpression(getRequestInit())).toBe(expression)
       expect(document.body.textContent).not.toContain(API_KEY)
+      expect(queryDialog()).toBeNull()
+      expect(storedKey()).toBe(API_KEY)
     },
   )
 
-  it('shows API-key guidance when the API returns 401', async () => {
-    mockCalculate(() => errorResponse(401, 'unauthorized', 'Missing or invalid API key'))
-    render(<App />)
+  it.each(SEMANTIC_CASES)(
+    'sends syntactically valid "$expression" to the backend and shows its $code error',
+    async ({ expression, code, title, message }) => {
+      mockCalculate(() => errorResponse(400, code, message))
+      render(<App />)
 
-    typeExpression('2 + 2')
-    pressEnter()
+      const input = typeExpression(expression)
+      pressEnter()
 
-    const alert = await screen.findByRole('alert')
-    expect(within(alert).getByText('API key rejected')).toBeInTheDocument()
-    expect(
-      within(alert).getByText(
-        /VITE_CALCULATOR_API_KEY in frontend\/\.env matches CALCULATOR_API_KEY in backend\/\.env/i,
-      ),
-    ).toBeInTheDocument()
-    expect(alert).toHaveTextContent(/restart the Vite dev server/i)
-    expect(within(alert).getByText('HTTP 401')).toBeInTheDocument()
-    expect(within(alert).getByText('unauthorized')).toBeInTheDocument()
-    expect(document.body.textContent).not.toContain(API_KEY)
-    // An auth failure is not the expression's fault: describe it, do not mark the field invalid.
-    const input = getExpressionInput()
-    expect(input).not.toHaveAttribute('aria-invalid')
-    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
-  })
+      const alert = await screen.findByRole('alert')
+      // Backend 400 errors keep their title/message and HTTP/code chips.
+      expect(within(alert).getByText(title)).toBeInTheDocument()
+      expect(within(alert).getByText(message)).toBeInTheDocument()
+      expect(within(alert).getByText('HTTP 400')).toBeInTheDocument()
+      expect(within(alert).getByText(code)).toBeInTheDocument()
+      expect(within(alert).queryByText('Invalid expression')).not.toBeInTheDocument()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(getUrl(getFetchCall(0)[0])).toBe(CALCULATE_URL)
+      expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+      expect(requestExpression(getRequestInit())).toBe(expression)
+      expect(input).toHaveAttribute('aria-invalid', 'true')
+      expect(input.closest('[data-invalid]')).toHaveAttribute('data-invalid', 'true')
+      expect(queryDialog()).toBeNull()
+    },
+  )
 
-  it('shows the rate-limit message with a Try again in Ns hint on 429', async () => {
+  it('shows the rate-limit message with a Try again in Ns hint on 429 and keeps the stored key', async () => {
     mockCalculate(() =>
       errorResponse(429, 'rate_limit_exceeded', 'Rate limit exceeded. Try again later.', {
         headers: { 'Retry-After': '30' },
@@ -628,7 +854,11 @@ describe('calculation errors', () => {
     expect(within(alert).getByText('rate_limit_exceeded')).toBeInTheDocument()
     const input = getExpressionInput()
     expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input.closest('[data-invalid]')).toBeNull()
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+    expect(queryDialog()).toBeNull()
+    expect(storedKey()).toBe(API_KEY)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('shows an HTTP-date Retry-After hint on 429', async () => {
@@ -698,6 +928,7 @@ describe('calculation errors', () => {
     expect(within(alert).getByText('internal_error')).toBeInTheDocument()
     const input = getExpressionInput()
     expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input.closest('[data-invalid]')).toBeNull()
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
   })
 
@@ -735,32 +966,14 @@ describe('calculation errors', () => {
     expect(within(alert).queryByText('HTTP 0')).not.toBeInTheDocument()
     const input = getExpressionInput()
     expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input.closest('[data-invalid]')).toBeNull()
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(queryDialog()).toBeNull()
   })
 
-  it('shows configuration guidance without calling the API when the key is missing', async () => {
-    vi.stubEnv('VITE_CALCULATOR_API_KEY', '')
-    mockCalculate()
-    render(<App />)
-
-    typeExpression('2 + 2')
-    pressEnter()
-
-    const alert = await screen.findByRole('alert')
-    expect(within(alert).getByText('API key not configured')).toBeInTheDocument()
-    expect(within(alert).getByText(/copy frontend\/\.env\.example/i)).toBeInTheDocument()
-    expect(alert).toHaveTextContent(/set VITE_CALCULATOR_API_KEY/i)
-    expect(alert).toHaveTextContent(/restart the Vite dev server/i)
-    expect(within(alert).getByText('missing_api_key')).toBeInTheDocument()
-    const input = getExpressionInput()
-    expect(input).not.toHaveAttribute('aria-invalid')
-    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('rejects an empty or whitespace-only submit client-side without calling the API', async () => {
-    mockCalculate()
+  it('rejects an empty or whitespace-only submit locally without calling the API', async () => {
+    mockBackend()
     render(<App />)
 
     const input = getExpressionInput()
@@ -768,18 +981,919 @@ describe('calculation errors', () => {
     const firstAlert = await screen.findByRole('alert')
     expect(within(firstAlert).getByText('Enter an expression')).toBeInTheDocument()
     expect(firstAlert).toHaveTextContent(/type a calculation first/i)
+    expect(within(firstAlert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+    expect(within(firstAlert).queryByRole('list', { name: 'Error details' })).not.toBeInTheDocument()
     expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input.closest('[data-invalid]')).toHaveAttribute('data-invalid', 'true')
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+    expect(document.activeElement).toBe(input)
     expect(fetchMock).not.toHaveBeenCalled()
 
     typeExpression('   ')
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
+    expect(input.closest('[data-invalid]')).toBeNull()
     pressEnter()
     const secondAlert = await screen.findByRole('alert')
     expect(within(secondAlert).getByText('Enter an expression')).toBeInTheDocument()
     expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input.selectionStart).toBe(3)
+    expect(input.selectionEnd).toBe(3)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('frontend syntax validation', () => {
+  it.each(VALIDATION_CASES)(
+    'rejects "$expression" locally with a Go-compatible message and selects the offending rune',
+    async ({ expression, message, start, end }) => {
+      mockBackend()
+      render(<App />)
+
+      const input = typeExpression(expression)
+      pressEnter()
+
+      const alert = await screen.findByRole('alert')
+      expect(within(alert).getByText('Invalid expression')).toBeInTheDocument()
+      expect(within(alert).getByText(message)).toBeInTheDocument()
+      expect(alert).toHaveTextContent(/parentheses, operators, and function calls/i)
+      expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+      expect(within(alert).queryByRole('list', { name: 'Error details' })).not.toBeInTheDocument()
+      expect(alert).toHaveAttribute('id', 'calculation-error')
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(storedKey()).toBe(API_KEY)
+      expect(queryDialog()).toBeNull()
+
+      expect(input).toHaveValue(expression)
+      expect(input).toHaveAttribute('aria-invalid', 'true')
+      expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+      const display = input.closest('[data-invalid]')
+      expect(display).not.toBeNull()
+      if (display) {
+        expect(display).toHaveAttribute('data-invalid', 'true')
+      }
+      expect(document.activeElement).toBe(input)
+      expect(input.selectionStart).toBe(start)
+      expect(input.selectionEnd).toBe(end)
+    },
+  )
+
+  it('rejects an overflowing numeric literal locally as Number too large', async () => {
+    const expression = '9'.repeat(309)
+    mockBackend()
+    render(<App />)
+
+    const input = typeExpression(expression)
+    pressEnter()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Number too large')).toBeInTheDocument()
+    expect(within(alert).getByText('Number is out of range for float64 at position 1')).toBeInTheDocument()
+    expect(alert).toHaveTextContent(/64-bit float/i)
+    expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+    expect(within(alert).queryByRole('list', { name: 'Error details' })).not.toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(1)
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('reports an overflowing literal after an operator at the literal position', async () => {
+    const expression = `1 + ${'9'.repeat(309)}`
+    mockBackend()
+    render(<App />)
+
+    typeExpression(expression)
+    pressEnter()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Number too large')).toBeInTheDocument()
+    expect(
+      within(alert).getByText('Number is out of range for float64 at position 5'),
+    ).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    const input = getExpressionInput()
+    expect(input.selectionStart).toBe(4)
+    expect(input.selectionEnd).toBe(5)
+    expect(input.value.slice(4, 5)).toBe('9')
+  })
+
+  it('maps the rune position of an astral-prefixed expression to a UTF-16 selection range', async () => {
+    const expression = '𝕏 + @'
+    expect(expression.length).toBe(6)
+    mockBackend()
+    render(<App />)
+
+    const input = typeExpression(expression)
+    pressEnter()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Invalid expression')).toBeInTheDocument()
+    expect(within(alert).getByText("Invalid character '@' at position 5")).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(5)
+    expect(input.selectionEnd).toBe(6)
+    expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe('@')
+  })
+
+  it('places the caret at the end for an EOF error after a multibyte space (rune positions, not UTF-16)', async () => {
+    const expression = '1 +\u2003'
+    expect(expression.length).toBe(4)
+    mockBackend()
+    render(<App />)
+
+    const input = typeExpression(expression)
+    pressEnter()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Unexpected end of expression at position 5')).toBeInTheDocument()
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(expression.length)
+    expect(input.selectionEnd).toBe(expression.length)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('clears a local validation error, highlight, and selection as soon as the expression is edited', async () => {
+    mockBackend()
+    render(<App />)
+
+    const input = typeExpression('2 + * 3')
+    pressEnter()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(input.selectionStart).toBe(4)
+    expect(input.selectionEnd).toBe(5)
+
+    typeExpression('2 + 3')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(getResultRegion()).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input.closest('[data-invalid]')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('API key dialog when no key is stored', () => {
+  beforeEach(() => {
+    clearStoredKey()
+  })
+
+  it('opens automatically on mount with no network request, a focused password field, and an enabled Submit button', async () => {
+    mockBackend()
+    render(<App />)
+
+    const dialog = getDialog()
+    expect(dialog).toHaveAccessibleName('Enter your API key')
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog).toHaveAttribute('aria-describedby', 'api-key-modal-description')
+    expect(dialog).toHaveTextContent(/CALCULATOR_API_KEY/)
+    expect(dialog).toHaveTextContent(/GET \/api\/v1\/ping/)
+    expect(dialog).toHaveTextContent(/sessionStorage/)
+    expect(dialog).toHaveTextContent(/never built into the app bundle/i)
+    expect(dialog).toHaveTextContent(/closes only after the API verifies the key/i)
+
+    const input = getKeyInput()
+    expect(input).toHaveAttribute('type', 'password')
+    expect(input).toHaveValue('')
+    expect(input).toHaveAttribute('aria-describedby', 'api-key-modal-hint')
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(document.activeElement).toBe(input)
+
+    // Empty submission must be possible so it can show a local error; the
+    // primary action is visibly and accessibly a Submit button.
+    const submit = getSubmitButton()
+    expect(submit).toBeEnabled()
+    expect(submit).toHaveTextContent('Submit & verify')
+    expect(within(dialog).queryByRole('button', { name: /cancel|close|dismiss/i })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Restore current key' })).not.toBeInTheDocument()
+
+    // Background is inert while the dialog is open.
+    expect(getExpressionInput().closest('[inert]')).not.toBeNull()
+    expect(screen.getByText('API key required')).toBeInTheDocument()
+    expect(getHeaderSetButton()).toBeInTheDocument()
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(storedKey()).toBeNull()
+  })
+
+  it('rejects an empty or whitespace-only key locally without any request or storage write', async () => {
+    mockBackend()
+    render(<App />)
+
+    expect(getSubmitButton()).toBeEnabled()
+    fireEvent.click(getSubmitButton())
+    const alert = getModalAlert()
+    expect(within(alert).getByText('Enter an API key')).toBeInTheDocument()
+    expect(within(alert).getByText(/matches CALCULATOR_API_KEY in backend\/\.env/i)).toBeInTheDocument()
+    expect(within(alert).getByText(/verified with the API before it is stored/i)).toBeInTheDocument()
+    expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+    expect(within(alert).queryByRole('list', { name: 'Error details' })).not.toBeInTheDocument()
+
+    const input = getKeyInput()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAttribute('aria-describedby', 'api-key-modal-hint api-key-modal-error')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(storedKey()).toBeNull()
+    expect(getDialog()).toBeInTheDocument()
+
+    // Editing clears the local error; whitespace-only is still rejected locally.
+    typeApiKey('   ')
+    expect(within(getDialog()).queryByRole('alert')).not.toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    submitApiKey()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter an API key')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(storedKey()).toBeNull()
+  })
+
+  it('toggles password visibility without storing or sending the key', () => {
+    mockBackend()
+    render(<App />)
+
+    const input = typeApiKey(API_KEY)
+    expect(input).toHaveAttribute('type', 'password')
+
+    const show = within(getDialog()).getByRole('button', { name: 'Show API key' })
+    expect(show).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(show)
+
+    expect(input).toHaveAttribute('type', 'text')
+    expect(input).toHaveValue(API_KEY)
+    const hide = within(getDialog()).getByRole('button', { name: 'Hide API key' })
+    expect(hide).toHaveAttribute('aria-pressed', 'true')
+    expect(document.body.textContent).not.toContain(API_KEY)
+
+    fireEvent.click(hide)
+    expect(input).toHaveAttribute('type', 'password')
+    expect(input).toHaveValue(API_KEY)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(storedKey()).toBeNull()
+  })
+
+  it('traps Tab and Shift+Tab inside the dialog, ignores Escape/backdrop, and only verification can close it', async () => {
+    mockBackend()
+    render(<App />)
+
+    const input = getKeyInput()
+    expect(document.activeElement).toBe(input)
+    const toggle = within(getDialog()).getByRole('button', { name: 'Show API key' })
+    const submit = getSubmitButton()
+
+    fireEvent.keyDown(input, { key: 'Tab' })
+    expect(document.activeElement).toBe(toggle)
+    fireEvent.keyDown(toggle, { key: 'Tab' })
+    expect(document.activeElement).toBe(submit)
+    fireEvent.keyDown(submit, { key: 'Tab' })
+    expect(document.activeElement).toBe(input)
+    fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(submit)
+    fireEvent.keyDown(submit, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(toggle)
+
+    fireEvent.keyDown(getDialog(), { key: 'Escape' })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    const backdrop = getDialog().parentElement
+    expect(backdrop).not.toBeNull()
+    if (backdrop) {
+      fireEvent.mouseDown(backdrop)
+      fireEvent.click(backdrop)
+    }
+
+    expect(getDialog()).toBeInTheDocument()
+    expect(storedKey()).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Only a successful verification closes it.
+    typeApiKey(API_KEY)
+    submitApiKey()
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    expect(storedKey()).toBe(API_KEY)
+  })
+
+  it('verifies with GET /api/v1/ping, stores only after 200 {"message":"pong"}, closes, and uses the key for calculations', async () => {
+    const pending = deferred<Response>()
+    let capturedKey: string | null = null
+    let capturedInit: RequestInit | undefined
+    mockBackend({
+      ping: (key, init) => {
+        capturedKey = key
+        capturedInit = init
+        return pending.promise
+      },
+    })
+    render(<App />)
+
+    const input = typeApiKey(`  ${API_KEY}  `)
+    submitApiKey()
+
+    // Verifying state: disabled submit, read-only input, busy dialog, no double submit.
+    expect(getVerifyingButton()).toBeDisabled()
+    expect(getVerifyingButton()).toHaveTextContent('Verifying…')
+    expect(getDialog()).toHaveAttribute('aria-busy', 'true')
+    expect(input).toHaveAttribute('readonly')
+    expect(within(getDialog()).getByRole('button', { name: /show api key|hide api key/i })).toBeDisabled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(storedKey()).toBeNull()
+
+    fireEvent.submit(getKeyInput().closest('form') ?? document.body)
+    fireEvent.click(getVerifyingButton())
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      pending.resolve(jsonResponse({ message: 'pong' }))
+    })
+
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    expect(capturedKey).toBe(API_KEY)
+    expect(capturedInit?.method).toBe('GET')
+    expect(getUrl(getFetchCall(0)[0])).toBe(PING_URL)
+    expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+    expect(getRequestHeader('Accept')).toBe('application/json')
+    expect(getRequestInit(0).body).toBeUndefined()
+    expect(storedKey()).toBe(API_KEY)
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    expect(getHeaderUpdateButton()).toBeInTheDocument()
+    expect(getExpressionInput().closest('[inert]')).toBeNull()
+    // Focus returns from the initial dialog to the expression field.
+    expect(document.activeElement).toBe(getExpressionInput())
+    expect(document.body.textContent).not.toContain(API_KEY)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // The verified key powers the next calculation.
+    typeExpression('2 + 2')
+    pressEnter()
+    const region = getResultRegion()
+    expect(await within(region).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(getUrl(getFetchCall(1)[0])).toBe(CALCULATE_URL)
+    expect(getRequestHeader('X-API-Key', 1)).toBe(API_KEY)
+    expect(lastRequestBody()).toEqual({ expression: '2 + 2' })
+    expect(document.body.textContent).not.toContain(API_KEY)
+  })
+
+  it('rejects a 401, keeps the dialog open, marks the key invalid, and does not store or auto-retry', async () => {
+    mockBackend({
+      ping: () => errorResponse(401, 'unauthorized', 'Missing or invalid API key'),
+    })
+    render(<App />)
+
+    typeApiKey('wrong-key')
+    submitApiKey()
+
+    const alert = await within(getDialog()).findByRole('alert')
+    expect(within(alert).getByText('API key rejected')).toBeInTheDocument()
+    expect(within(alert).getByText('The API rejected that key.')).toBeInTheDocument()
+    expect(alert).toHaveTextContent(/CALCULATOR_API_KEY/)
+    expect(alert).toHaveTextContent(/then try again/i)
+    expect(alert).not.toHaveTextContent(/Update API key/)
+    expect(alert).not.toHaveTextContent(/VITE_/)
+    expect(within(alert).getByText('HTTP 401')).toBeInTheDocument()
+    expect(within(alert).getByText('unauthorized')).toBeInTheDocument()
+
+    const input = getKeyInput()
+    expect(input).toHaveValue('wrong-key')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAttribute('aria-describedby', 'api-key-modal-hint api-key-modal-error')
+    expect(document.activeElement).toBe(input)
+    expect(getSubmitButton()).toBeEnabled()
+    expect(storedKey()).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(queryDialog()).toBeInTheDocument()
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows rate-limit guidance on 429 (not a bad-key message) and does not store or auto-retry', async () => {
+    mockBackend({
+      ping: () =>
+        errorResponse(429, 'rate_limit_exceeded', 'Rate limit exceeded. Try again later.', {
+          headers: { 'Retry-After': '30' },
+        }),
+    })
+    render(<App />)
+
+    typeApiKey(API_KEY)
+    submitApiKey()
+
+    const alert = await within(getDialog()).findByRole('alert')
+    expect(within(alert).getByText('Rate limit reached')).toBeInTheDocument()
+    expect(within(alert).getByText('Too many requests. Try again in 30s.')).toBeInTheDocument()
+    expect(alert).toHaveTextContent(/per client IP/i)
+    expect(alert).not.toHaveTextContent(/rejected/i)
+    expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
+    expect(within(alert).getByText('rate_limit_exceeded')).toBeInTheDocument()
+    expect(getKeyInput()).not.toHaveAttribute('aria-invalid')
+    expect(getSubmitButton()).toBeEnabled()
+    expect(storedKey()).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getDialog()).toBeInTheDocument()
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    {
+      name: 'network failure',
+      title: 'Cannot reach the API',
+      text: /could not reach the api/i,
+      ping: () => Promise.reject(new TypeError('Failed to fetch')),
+    },
+    {
+      name: '500 server error',
+      title: 'Server error',
+      text: /while verifying the key/i,
+      ping: () => errorResponse(500, 'internal_error', 'Internal server error'),
+    },
+  ] as const)(
+    'keeps the dialog open on $name, shows $title, and stores nothing',
+    async ({ title, text, ping }) => {
+      mockBackend({ ping })
+      render(<App />)
+
+      typeApiKey(API_KEY)
+      submitApiKey()
+
+      const alert = await within(getDialog()).findByRole('alert')
+      expect(within(alert).getByText(title)).toBeInTheDocument()
+      expect(alert).toHaveTextContent(text)
+      expect(getKeyInput()).not.toHaveAttribute('aria-invalid')
+      expect(storedKey()).toBeNull()
+      expect(fetchMock.mock.calls.length).toBe(1)
+      expect(queryDialog()).toBeInTheDocument()
+    },
+  )
+
+  it.each([
+    ['200 HTML page from a proxy', new Response('<html><body>OK</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })],
+    ['200 JSON without a message', jsonResponse({})],
+    ['200 JSON with a different message', jsonResponse({ message: 'nope' })],
+  ] as const)(
+    'treats %s as an invalid verification response, keeps the dialog open, and stores nothing',
+    async (_label, response) => {
+      mockBackend({ ping: () => response })
+      render(<App />)
+
+      typeApiKey(API_KEY)
+      submitApiKey()
+
+      const alert = await within(getDialog()).findByRole('alert')
+      expect(within(alert).getByText('Unexpected response')).toBeInTheDocument()
+      expect(within(alert).getByText(/not with a key verification response/i)).toBeInTheDocument()
+      expect(within(alert).getByText('HTTP 200')).toBeInTheDocument()
+      expect(within(alert).getByText('invalid_response')).toBeInTheDocument()
+      expect(alert).toHaveTextContent(/VITE_API_BASE_URL/)
+      expect(getKeyInput()).not.toHaveAttribute('aria-invalid')
+      expect(storedKey()).toBeNull()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(queryDialog()).toBeInTheDocument()
+    },
+  )
+
+  it('succeeds only for the exact {"message":"pong"} payload', async () => {
+    mockBackend({ ping: () => jsonResponse({ message: 'pong' }) })
+    render(<App />)
+
+    typeApiKey(API_KEY)
+    submitApiKey()
+
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    expect(storedKey()).toBe(API_KEY)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats a blank stored value as absent and clears an unusable stored key after a calculation 401', async () => {
+    sessionStorage.setItem(API_KEY_STORAGE_KEY, '   \t ')
+    mockBackend()
+    const { unmount } = render(<App />)
+    expect(getDialog()).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    unmount()
+
+    clearStoredKey()
+    sessionStorage.setItem(API_KEY_STORAGE_KEY, 'corrupt-session-value')
+    mockBackend({ calculate: () => errorResponse(401, 'unauthorized', 'Missing or invalid API key') })
+    render(<App />)
+
+    expect(queryDialog()).toBeNull()
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    typeExpression('2 + 2')
+    pressEnter()
+
+    const dialog = await screen.findByRole('dialog')
+    const alert = within(dialog).getByRole('alert')
+    expect(within(alert).getByText('API key rejected')).toBeInTheDocument()
+    expect(storedKey()).toBeNull()
+    expect(getKeyInput()).toHaveValue('')
+    expect(getExpressionInput()).toHaveValue('2 + 2')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('still works in memory when sessionStorage is unavailable', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage blocked')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage blocked')
+    })
+    mockBackend()
+    render(<App />)
+
+    expect(getDialog()).toBeInTheDocument()
+    typeApiKey(API_KEY)
+    submitApiKey()
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    typeExpression('2 + 2')
+    pressEnter()
+    expect(await within(getResultRegion()).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('remains stable under StrictMode: one dialog, one verification request, one stored key', async () => {
+    mockBackend()
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    const input = getKeyInput()
+    expect(document.activeElement).toBe(input)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    typeApiKey(API_KEY)
+    submitApiKey()
+
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(storedKey()).toBe(API_KEY)
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+  })
+})
+
+describe('API key dialog when a key is already stored', () => {
+  it('does not open on load and makes no verification request; a new empty session asks again', () => {
+    mockBackend()
+    const { unmount } = render(<App />)
+
+    expect(queryDialog()).toBeNull()
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    expect(getHeaderUpdateButton()).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(storedKey()).toBe(API_KEY)
+
+    unmount()
+    clearStoredKey()
+    mockBackend()
+    render(<App />)
+
+    expect(getDialog()).toBeInTheDocument()
+    expect(screen.getByText('API key required')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('opens "Update API key" prefilled with the current key and closes only after verifying it unchanged', async () => {
+    let pingKey: string | null = null
+    mockBackend({
+      ping: (key) => {
+        pingKey = key
+        return jsonResponse({ message: 'pong' })
+      },
+    })
+    render(<App />)
+
+    fireEvent.click(getHeaderUpdateButton())
+
+    const dialog = getDialog()
+    expect(dialog).toHaveAccessibleName('Update API key')
+    expect(dialog).toHaveTextContent(/submit the current key to keep it/i)
+    const input = getKeyInput()
+    expect(input).toHaveAttribute('type', 'password')
+    expect(input).toHaveValue(API_KEY)
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(API_KEY.length)
+    expect(getRestoreButton()).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /cancel|close|dismiss/i })).not.toBeInTheDocument()
+    expect(getExpressionInput().closest('[inert]')).not.toBeNull()
+
+    // Escape and backdrop still cannot dismiss an update dialog.
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    const backdrop = dialog.parentElement
+    if (backdrop) {
+      fireEvent.click(backdrop)
+    }
+    expect(getDialog()).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Update mode traps Tab across input, reveal, Submit, and Restore current key.
+    const toggle = within(dialog).getByRole('button', { name: 'Show API key' })
+    const submit = getSubmitButton()
+    const restore = getRestoreButton()
+    fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(restore)
+    fireEvent.keyDown(restore, { key: 'Tab' })
+    expect(document.activeElement).toBe(input)
+    fireEvent.keyDown(input, { key: 'Tab' })
+    expect(document.activeElement).toBe(toggle)
+    fireEvent.keyDown(toggle, { key: 'Tab' })
+    expect(document.activeElement).toBe(submit)
+    fireEvent.keyDown(submit, { key: 'Tab' })
+    expect(document.activeElement).toBe(restore)
+    expect(document.activeElement).not.toBe(backdrop)
+
+    // Submitting the prefilled key unchanged verifies it and closes.
+    submitKeyForm()
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+
+    expect(pingKey).toBe(API_KEY)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getUrl(getFetchCall(0)[0])).toBe(PING_URL)
+    expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+    expect(storedKey()).toBe(API_KEY)
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    expect(getExpressionInput().closest('[inert]')).toBeNull()
+  })
+
+  it('replaces the key after a successful update, clears stale calculation state, preserves the expression, and uses the new key next', async () => {
+    mockBackend({
+      calculate: (expression, init) => {
+        const key = new Headers(init?.headers).get('X-API-Key')
+        return jsonResponse({ expression, result: key === NEW_KEY ? 99 : 16 })
+      },
+      ping: (key) => (key === NEW_KEY ? jsonResponse({ message: 'pong' }) : errorResponse(401, 'unauthorized', 'Missing or invalid API key')),
+    })
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+    const region = getResultRegion()
+    expect(await within(region).findByText('16')).toBeInTheDocument()
+    expect(getRequestHeader('X-API-Key', 0)).toBe(API_KEY)
+
+    fireEvent.click(getHeaderUpdateButton())
+    expect(getKeyInput()).toHaveValue(API_KEY)
+    typeApiKey(NEW_KEY)
+    submitApiKey()
+
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    expect(storedKey()).toBe(NEW_KEY)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(getUrl(getFetchCall(1)[0])).toBe(PING_URL)
+    expect(getRequestHeader('X-API-Key', 1)).toBe(NEW_KEY)
+
+    // A key change clears the old result/error but keeps the expression text.
+    expect(within(region).queryByText('16')).not.toBeInTheDocument()
+    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(getExpressionInput()).toHaveValue('2 + 2')
+    expect(getExpressionInput().closest('[data-invalid]')).toBeNull()
+
+    pressEnter()
+    expect(await within(region).findByText('99')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(getUrl(getFetchCall(2)[0])).toBe(CALCULATE_URL)
+    expect(getRequestHeader('X-API-Key', 2)).toBe(NEW_KEY)
+    expect(requestExpression(getRequestInit(2))).toBe('2 + 2')
+  })
+
+  it('keeps the old key when an update fails, restores the current key, verifies it, and reloads cleanly', async () => {
+    mockBackend({
+      ping: (key) =>
+        key === API_KEY
+          ? jsonResponse({ message: 'pong' })
+          : errorResponse(401, 'unauthorized', 'Missing or invalid API key'),
+    })
+    const { unmount } = render(<App />)
+
+    fireEvent.click(getHeaderUpdateButton())
+    const input = typeApiKey('wrong-replacement-key')
+    expect(input).toHaveValue('wrong-replacement-key')
+    submitApiKey()
+
+    const alert = await within(getDialog()).findByRole('alert')
+    expect(within(alert).getByText('API key rejected')).toBeInTheDocument()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(storedKey()).toBe(API_KEY)
+    expect(getRestoreButton()).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Restore refills the verified stored key and clears the error without closing or requesting.
+    fireEvent.click(getRestoreButton())
+    expect(input).toHaveValue(API_KEY)
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(within(getDialog()).queryByRole('alert')).not.toBeInTheDocument()
+    expect(getDialog()).toBeInTheDocument()
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(API_KEY.length)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(storedKey()).toBe(API_KEY)
+
+    // The user still must submit and pass verification to close.
+    submitApiKey()
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(getUrl(getFetchCall(1)[0])).toBe(PING_URL)
+    expect(getRequestHeader('X-API-Key', 1)).toBe(API_KEY)
+    expect(storedKey()).toBe(API_KEY)
+
+    // Reloading in the same tab/session recovers the stored key with no dialog and no ping.
+    unmount()
+    fetchMock.mockClear()
+    render(<App />)
+    expect(queryDialog()).toBeNull()
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(storedKey()).toBe(API_KEY)
+
+    typeExpression('2 + 2')
+    pressEnter()
+    expect(await within(getResultRegion()).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+  })
+
+  it.each([
+    {
+      name: '401 rejected',
+      title: 'API key rejected',
+      text: /rejected that key/i,
+      inputInvalid: true,
+      ping: () => errorResponse(401, 'unauthorized', 'Missing or invalid API key'),
+    },
+    {
+      name: '429 rate limited',
+      title: 'Rate limit reached',
+      text: /try again in 20s/i,
+      inputInvalid: false,
+      ping: () =>
+        errorResponse(429, 'rate_limit_exceeded', 'Rate limit exceeded. Try again later.', {
+          headers: { 'Retry-After': '20' },
+        }),
+    },
+    {
+      name: '500 server error',
+      title: 'Server error',
+      text: /while verifying the key/i,
+      inputInvalid: false,
+      ping: () => errorResponse(500, 'internal_error', 'Internal server error'),
+    },
+    {
+      name: 'network failure',
+      title: 'Cannot reach the API',
+      text: /could not reach the api/i,
+      inputInvalid: false,
+      ping: () => Promise.reject(new TypeError('Failed to fetch')),
+    },
+    {
+      name: 'malformed 200 response',
+      title: 'Unexpected response',
+      text: /not with a key verification response/i,
+      inputInvalid: false,
+      ping: () => jsonResponse({ message: 'nope' }),
+    },
+  ] as const)(
+    'keeps the old stored key and dialog open when an update fails with $name, without auto-retry',
+    async ({ title, text, inputInvalid, ping }) => {
+      mockBackend({ ping })
+      render(<App />)
+
+      fireEvent.click(getHeaderUpdateButton())
+      typeApiKey('candidate-key')
+      submitApiKey()
+
+      const alert = await within(getDialog()).findByRole('alert')
+      expect(within(alert).getByText(title)).toBeInTheDocument()
+      expect(alert).toHaveTextContent(text)
+      expect(storedKey()).toBe(API_KEY)
+      expect(getDialog()).toBeInTheDocument()
+      expect(getRestoreButton()).toBeInTheDocument()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      const input = getKeyInput()
+      expect(input).toHaveValue('candidate-key')
+      if (inputInvalid) {
+        expect(input).toHaveAttribute('aria-invalid', 'true')
+      } else {
+        expect(input).not.toHaveAttribute('aria-invalid')
+      }
+
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(storedKey()).toBe(API_KEY)
+    },
+  )
+})
+
+describe('calculation 401 and session recovery', () => {
+  it('clears the stored key, opens the dialog with "API key rejected", preserves the expression, and recovers after re-verification', async () => {
+    mockBackend({
+      calculate: (expression, init) => {
+        const key = new Headers(init?.headers).get('X-API-Key')
+        return key === NEW_KEY
+          ? jsonResponse({ expression, result: 42 })
+          : errorResponse(401, 'unauthorized', 'Missing or invalid API key')
+      },
+      ping: (key) =>
+        key === NEW_KEY
+          ? jsonResponse({ message: 'pong' })
+          : errorResponse(401, 'unauthorized', 'Missing or invalid API key'),
+    })
+    render(<App />)
+
+    const expressionInput = typeExpression('2 + 2')
+    pressEnter()
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAccessibleName('Enter your API key')
+    const alert = within(dialog).getByRole('alert')
+    expect(within(alert).getByText('API key rejected')).toBeInTheDocument()
+    expect(alert).toHaveTextContent(/rejected the stored key/i)
+    expect(alert).toHaveTextContent(/CALCULATOR_API_KEY/)
+    expect(alert).toHaveTextContent(/removed from this browser session/i)
+    expect(alert).toHaveTextContent(/Update API key/)
+    expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+
+    // The stored key is cleared; the expression is preserved; no stale result-area
+    // alert duplicates the dialog's error; the background is inert.
+    expect(storedKey()).toBeNull()
+    expect(expressionInput).toHaveValue('2 + 2')
+    expect(screen.getByText('API key required')).toBeInTheDocument()
+    expect(expressionInput.closest('[inert]')).not.toBeNull()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(within(getResultRegion()).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(getResultRegion()).queryByText(/calculating/i)).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getExpressionInput()).not.toHaveAttribute('aria-invalid')
+
+    // A rejected attempt in the dialog does not auto-retry; a verified new key recovers.
+    typeApiKey(NEW_KEY)
+    submitApiKey()
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+
+    expect(storedKey()).toBe(NEW_KEY)
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    expect(expressionInput).toHaveValue('2 + 2')
+    expect(document.activeElement).toBe(expressionInput)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(getUrl(getFetchCall(1)[0])).toBe(PING_URL)
+    expect(getRequestHeader('X-API-Key', 1)).toBe(NEW_KEY)
+    expect(within(getResultRegion()).getByText(/your answer will appear here/i)).toBeInTheDocument()
+
+    // The preserved expression can be submitted immediately with the new key.
+    pressEnter()
+    const region = getResultRegion()
+    expect(await within(region).findByText('42')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(getUrl(getFetchCall(2)[0])).toBe(CALCULATE_URL)
+    expect(getRequestHeader('X-API-Key', 2)).toBe(NEW_KEY)
+    expect(requestExpression(getRequestInit(2))).toBe('2 + 2')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('ignores a stale 401 from a superseded request instead of opening the dialog', async () => {
+    const first = deferred<Response>()
+    const second = deferred<Response>()
+    let calls = 0
+    mockBackend({
+      calculate: () => {
+        calls += 1
+        return calls === 1 ? first.promise : second.promise
+      },
+    })
+    render(<App />)
+
+    fireEvent.click(getExampleButton('(5 + 3) * 2'))
+    fireEvent.click(getExampleButton('10 / (2 + 3)'))
+
+    await act(async () => {
+      first.resolve(errorResponse(401, 'unauthorized', 'Missing or invalid API key'))
+    })
+    expect(queryDialog()).toBeNull()
+    expect(storedKey()).toBe(API_KEY)
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+
+    await act(async () => {
+      second.resolve(jsonResponse({ expression: '10 / (2 + 3)', result: 222.5 }))
+    })
+    const region = getResultRegion()
+    expect(await within(region).findByText('222.5')).toBeInTheDocument()
+    expect(queryDialog()).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -815,6 +1929,7 @@ describe('result display', () => {
       expect(within(region).getByText(expression)).toBeInTheDocument()
       expect(region).toHaveAttribute('aria-busy', 'false')
       expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
       expect(document.body.textContent).not.toContain(API_KEY)
     },
   )
@@ -968,6 +2083,48 @@ describe('request lifecycle', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
+
+  it('cancels an in-flight request and clears stale state when the key is replaced mid-flight', async () => {
+    const pending = deferred<Response>()
+    let capturedSignal: AbortSignal | undefined
+    let calls = 0
+    mockBackend({
+      calculate: (_expression, init) => {
+        calls += 1
+        if (calls === 1) {
+          capturedSignal = init?.signal ?? undefined
+          return pending.promise
+        }
+        return jsonResponse({ expression: '2 + 2', result: 99 })
+      },
+      ping: () => jsonResponse({ message: 'pong' }),
+    })
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+    const region = getResultRegion()
+    expect(await within(region).findByText(/calculating/i)).toBeInTheDocument()
+    expect(capturedSignal?.aborted).toBe(false)
+
+    fireEvent.click(getHeaderUpdateButton())
+    typeApiKey(NEW_KEY)
+    submitApiKey()
+    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+
+    // The key change clears stale calculation state and aborts the old request.
+    await waitFor(() => expect(capturedSignal?.aborted).toBe(true))
+    expect(within(region).queryByText(/calculating/i)).not.toBeInTheDocument()
+    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(getExpressionInput()).toHaveValue('2 + 2')
+    expect(storedKey()).toBe(NEW_KEY)
+
+    await act(async () => {
+      pending.resolve(jsonResponse({ expression: '2 + 2', result: 4 }))
+    })
+    expect(within(region).queryByText('4')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
 })
 
 describe('input focus and keyboard behaviour', () => {
@@ -1070,5 +2227,6 @@ describe('input focus and keyboard behaviour', () => {
     expect(await within(getResultRegion()).findByText('16')).toBeInTheDocument()
     expect(input).toHaveValue('2 + 2')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
   })
 })
