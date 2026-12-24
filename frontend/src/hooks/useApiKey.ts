@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { clearStoredApiKey, readStoredApiKey, storeApiKey } from '../lib/apiKeyStorage'
 import { describeApiKeyRejectedAfterCalculation } from '../lib/errors'
 import type { CalculationErrorInfo } from '../lib/errors'
@@ -6,6 +6,13 @@ import type { CalculationErrorInfo } from '../lib/errors'
 export type ApiKeyModalMode = 'initial' | 'update'
 
 export interface ApiKeyModalRequest {
+  /**
+   * Monotonic id for this modal request. App uses it as the React key so a
+   * request that replaces the current dialog while it is open (for example a
+   * calculation 401 arriving while the Update dialog is open) remounts the
+   * dialog with the new mode/prefill/error instead of keeping stale local state.
+   */
+  requestId: number
   mode: ApiKeyModalMode
   /** Prefill for the dialog: empty in initial mode, the stored key in update mode. */
   initialValue: string
@@ -34,33 +41,52 @@ export interface UseApiKeyResult {
  *   verified key; the old key stays stored until a replacement is verified.
  * - A verification success is the only path that stores a key and closes the
  *   dialog. A failed verification never overwrites the stored key.
+ * - Every new modal request gets a monotonic requestId. Replacing an open
+ *   dialog's request (a calculation 401 while Update is open) therefore
+ *   remounts it, resetting field/error/verification state and aborting any
+ *   in-flight update verification.
  */
 export function useApiKey(): UseApiKeyResult {
   const [apiKey, setApiKey] = useState<string>(() => readStoredApiKey() ?? '')
+  const requestIdRef = useRef(1)
   const [modal, setModal] = useState<ApiKeyModalRequest | null>(() =>
-    readStoredApiKey() ? null : { mode: 'initial', initialValue: '', initialError: null },
+    readStoredApiKey()
+      ? null
+      : { requestId: 1, mode: 'initial', initialValue: '', initialError: null },
+  )
+
+  const createModalRequest = useCallback(
+    (
+      mode: ApiKeyModalMode,
+      initialValue: string,
+      initialError: CalculationErrorInfo | null,
+    ): ApiKeyModalRequest => {
+      requestIdRef.current += 1
+      return { requestId: requestIdRef.current, mode, initialValue, initialError }
+    },
+    [],
   )
 
   const openKeyModal = useCallback(() => {
     setModal((current) => {
       if (current) {
+        // Already open (e.g. background is inert): never reset the live request.
         return current
       }
       return apiKey
-        ? { mode: 'update', initialValue: apiKey, initialError: null }
-        : { mode: 'initial', initialValue: '', initialError: null }
+        ? createModalRequest('update', apiKey, null)
+        : createModalRequest('initial', '', null)
     })
-  }, [apiKey])
+  }, [apiKey, createModalRequest])
 
   const handleKeyRejected = useCallback(() => {
     clearStoredApiKey()
     setApiKey('')
-    setModal({
-      mode: 'initial',
-      initialValue: '',
-      initialError: describeApiKeyRejectedAfterCalculation(),
-    })
-  }, [])
+    // Always a fresh request id: if the Update dialog (or an in-flight update
+    // verification) is open, it remounts as an empty initial dialog with the
+    // rejection error, and the unmounted dialog aborts its ping request.
+    setModal(createModalRequest('initial', '', describeApiKeyRejectedAfterCalculation()))
+  }, [createModalRequest])
 
   const handleKeyVerified = useCallback((nextApiKey: string) => {
     const trimmed = nextApiKey.trim()

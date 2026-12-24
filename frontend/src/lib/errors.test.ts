@@ -519,6 +519,7 @@ describe('API key dialog copy', () => {
     expect(info.message).toMatch(/rejected the stored key/i)
     expect(info.message).toMatch(/CALCULATOR_API_KEY/)
     expect(info.hint).toMatch(/removed from this browser session/i)
+    expect(info.hint).toMatch(/Enter a valid key to continue/i)
     expect(info.hint).toMatch(/Update API key/)
     expect(info.code).toBeUndefined()
     expect(info.status).toBeUndefined()

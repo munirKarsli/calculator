@@ -101,6 +101,9 @@ export default function App() {
 
       {modal ? (
         <ApiKeyModal
+          // A replaced request (e.g. calculation 401 while Update is open) must
+          // remount the dialog so local field/error/verification state resets.
+          key={modal.requestId}
           mode={modal.mode}
           initialValue={modal.initialValue}
           initialError={modal.initialError}

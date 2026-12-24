@@ -403,6 +403,31 @@ function getHeaderSetButton(): HTMLElement {
   return screen.getByRole('button', { name: 'Set API key' })
 }
 
+/** Waits until the dialog is gone; focus/scroll restoration is asserted separately. */
+async function waitForDialogClosed(): Promise<void> {
+  await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+}
+
+/**
+ * Waits for the dialog's unmount cleanup to restore focus to the expression
+ * field and release the body scroll lock. Cleanup runs in a layout effect, but
+ * waitFor keeps these assertions robust under parallel/shuffled load.
+ */
+async function waitForFocusAndScrollRestored(): Promise<void> {
+  await waitFor(() => {
+    expect(document.activeElement).toBe(getExpressionInput())
+    expect(document.body.style.overflow).not.toBe('hidden')
+  })
+}
+
+/** Simulates one keystroke at the current selection (jsdom's change event does not). */
+function typeIntoInput(input: HTMLInputElement, text: string): void {
+  const start = input.selectionStart ?? input.value.length
+  const end = input.selectionEnd ?? input.value.length
+  const next = input.value.slice(0, start) + text + input.value.slice(end)
+  fireEvent.change(input, { target: { value: next } })
+}
+
 beforeEach(() => {
   vi.stubEnv('VITE_API_BASE_URL', BASE_URL)
   clearStoredKey()
@@ -1168,8 +1193,9 @@ describe('API key dialog when no key is stored', () => {
     expect(within(dialog).queryByRole('button', { name: /cancel|close|dismiss/i })).not.toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: 'Restore current key' })).not.toBeInTheDocument()
 
-    // Background is inert while the dialog is open.
+    // Background is inert and scroll-locked while the dialog is open.
     expect(getExpressionInput().closest('[inert]')).not.toBeNull()
+    expect(document.body.style.overflow).toBe('hidden')
     expect(screen.getByText('API key required')).toBeInTheDocument()
     expect(getHeaderSetButton()).toBeInTheDocument()
 
@@ -1270,7 +1296,8 @@ describe('API key dialog when no key is stored', () => {
     // Only a successful verification closes it.
     typeApiKey(API_KEY)
     submitApiKey()
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
     expect(storedKey()).toBe(API_KEY)
   })
 
@@ -1307,7 +1334,8 @@ describe('API key dialog when no key is stored', () => {
       pending.resolve(jsonResponse({ message: 'pong' }))
     })
 
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
     expect(capturedKey).toBe(API_KEY)
     expect(capturedInit?.method).toBe('GET')
     expect(getUrl(getFetchCall(0)[0])).toBe(PING_URL)
@@ -1466,7 +1494,8 @@ describe('API key dialog when no key is stored', () => {
     typeApiKey(API_KEY)
     submitApiKey()
 
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
     expect(storedKey()).toBe(API_KEY)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
@@ -1511,7 +1540,8 @@ describe('API key dialog when no key is stored', () => {
     expect(getDialog()).toBeInTheDocument()
     typeApiKey(API_KEY)
     submitApiKey()
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
 
     expect(screen.getByText('API key configured')).toBeInTheDocument()
     typeExpression('2 + 2')
@@ -1536,7 +1566,8 @@ describe('API key dialog when no key is stored', () => {
     typeApiKey(API_KEY)
     submitApiKey()
 
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(storedKey()).toBe(API_KEY)
     expect(screen.getByText('API key configured')).toBeInTheDocument()
@@ -1588,6 +1619,7 @@ describe('API key dialog when a key is already stored', () => {
     expect(getRestoreButton()).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: /cancel|close|dismiss/i })).not.toBeInTheDocument()
     expect(getExpressionInput().closest('[inert]')).not.toBeNull()
+    expect(document.body.style.overflow).toBe('hidden')
 
     // Escape and backdrop still cannot dismiss an update dialog.
     fireEvent.keyDown(dialog, { key: 'Escape' })
@@ -1616,7 +1648,8 @@ describe('API key dialog when a key is already stored', () => {
 
     // Submitting the prefilled key unchanged verifies it and closes.
     submitKeyForm()
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
 
     expect(pingKey).toBe(API_KEY)
     expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -1648,7 +1681,8 @@ describe('API key dialog when a key is already stored', () => {
     typeApiKey(NEW_KEY)
     submitApiKey()
 
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
     expect(storedKey()).toBe(NEW_KEY)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(getUrl(getFetchCall(1)[0])).toBe(PING_URL)
@@ -1688,6 +1722,7 @@ describe('API key dialog when a key is already stored', () => {
     expect(storedKey()).toBe(API_KEY)
     expect(getRestoreButton()).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(document.body.style.overflow).toBe('hidden')
 
     // Restore refills the verified stored key and clears the error without closing or requesting.
     fireEvent.click(getRestoreButton())
@@ -1703,7 +1738,8 @@ describe('API key dialog when a key is already stored', () => {
 
     // The user still must submit and pass verification to close.
     submitApiKey()
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(getUrl(getFetchCall(1)[0])).toBe(PING_URL)
     expect(getRequestHeader('X-API-Key', 1)).toBe(API_KEY)
@@ -1723,6 +1759,109 @@ describe('API key dialog when a key is already stored', () => {
     expect(await within(getResultRegion()).findByText('16')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+  })
+
+  it('appends later typing when Restore is clicked while the field already holds the current key', () => {
+    mockBackend()
+    render(<App />)
+
+    fireEvent.click(getHeaderUpdateButton())
+    const input = getKeyInput()
+    expect(input).toHaveValue(API_KEY)
+
+    // Restore with no value change: clears error/selects directly, without
+    // leaving a pending select-all for the next value change.
+    fireEvent.click(getRestoreButton())
+    expect(getDialog()).toBeInTheDocument()
+    expect(within(getDialog()).queryByRole('alert')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(API_KEY.length)
+
+    // Move the caret to the end and type X, Y: both must append.
+    input.setSelectionRange(API_KEY.length, API_KEY.length)
+    typeIntoInput(input, 'X')
+    expect(input.value).toBe(`${API_KEY}X`)
+    // Buggy pending select-all would have selected the whole field after X.
+    expect(input.selectionStart).toBe(input.value.length)
+    expect(input.selectionEnd).toBe(input.value.length)
+
+    typeIntoInput(input, 'Y')
+    expect(input.value).toBe(`${API_KEY}XY`)
+    expect(getDialog()).toBeInTheDocument()
+    expect(storedKey()).toBe(API_KEY)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('appends later typing after Restore following a failed unchanged submit', async () => {
+    mockBackend({
+      ping: () => errorResponse(401, 'unauthorized', 'Missing or invalid API key'),
+    })
+    render(<App />)
+
+    fireEvent.click(getHeaderUpdateButton())
+    const input = getKeyInput()
+    submitApiKey() // unchanged key → 401
+    const alert = await within(getDialog()).findByRole('alert')
+    expect(within(alert).getByText('API key rejected')).toBeInTheDocument()
+    expect(input).toHaveValue(API_KEY)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(getRestoreButton())
+    expect(within(getDialog()).queryByRole('alert')).not.toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveValue(API_KEY)
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(API_KEY.length)
+
+    input.setSelectionRange(API_KEY.length, API_KEY.length)
+    typeIntoInput(input, 'X')
+    expect(input.value).toBe(`${API_KEY}X`)
+    expect(input.selectionStart).toBe(input.value.length)
+    expect(input.selectionEnd).toBe(input.value.length)
+
+    typeIntoInput(input, 'Y')
+    expect(input.value).toBe(`${API_KEY}XY`)
+    expect(getDialog()).toBeInTheDocument()
+    expect(storedKey()).toBe(API_KEY)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('still selects the restored key after restoring a different value, without leaving a pending select-all', async () => {
+    mockBackend({
+      ping: (key) =>
+        key === API_KEY
+          ? jsonResponse({ message: 'pong' })
+          : errorResponse(401, 'unauthorized', 'Missing or invalid API key'),
+    })
+    render(<App />)
+
+    fireEvent.click(getHeaderUpdateButton())
+    const input = typeApiKey('wrong-replacement-key')
+    submitApiKey()
+    await within(getDialog()).findByRole('alert')
+
+    fireEvent.click(getRestoreButton())
+    expect(input).toHaveValue(API_KEY)
+    expect(within(getDialog()).queryByRole('alert')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(API_KEY.length)
+
+    // The refilled key is selected, so the next keystroke replaces it...
+    typeIntoInput(input, 'Z')
+    expect(input.value).toBe('Z')
+    expect(input.selectionStart).toBe(input.value.length)
+    expect(input.selectionEnd).toBe(input.value.length)
+
+    // ...and the pending flag is cleared, so the following keystroke appends.
+    typeIntoInput(input, 'W')
+    expect(input.value).toBe('ZW')
+    expect(getDialog()).toBeInTheDocument()
+    expect(storedKey()).toBe(API_KEY)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it.each([
@@ -1825,6 +1964,7 @@ describe('calculation 401 and session recovery', () => {
     expect(alert).toHaveTextContent(/rejected the stored key/i)
     expect(alert).toHaveTextContent(/CALCULATOR_API_KEY/)
     expect(alert).toHaveTextContent(/removed from this browser session/i)
+    expect(alert).toHaveTextContent(/Enter a valid key to continue/i)
     expect(alert).toHaveTextContent(/Update API key/)
     expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
 
@@ -1843,7 +1983,8 @@ describe('calculation 401 and session recovery', () => {
     // A rejected attempt in the dialog does not auto-retry; a verified new key recovers.
     typeApiKey(NEW_KEY)
     submitApiKey()
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
 
     expect(storedKey()).toBe(NEW_KEY)
     expect(screen.getByText('API key configured')).toBeInTheDocument()
@@ -1863,6 +2004,134 @@ describe('calculation 401 and session recovery', () => {
     expect(getRequestHeader('X-API-Key', 2)).toBe(NEW_KEY)
     expect(requestExpression(getRequestInit(2))).toBe('2 + 2')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('resets an open Update dialog to initial mode with the rejection error when an in-flight calculation returns 401', async () => {
+    const pendingCalculation = deferred<Response>()
+    let calculateCalls = 0
+    mockBackend({
+      calculate: () => {
+        calculateCalls += 1
+        return calculateCalls === 1
+          ? pendingCalculation.promise
+          : jsonResponse({ expression: '2 + 2', result: 16 })
+      },
+    })
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // The calculation is still in flight; open Update (prefilled with K3).
+    fireEvent.click(getHeaderUpdateButton())
+    expect(getDialog()).toHaveAccessibleName('Update API key')
+    expect(getKeyInput()).toHaveValue(API_KEY)
+    expect(document.body.style.overflow).toBe('hidden')
+
+    // In-flight calculation returns 401 while the Update dialog is open.
+    await act(async () => {
+      pendingCalculation.resolve(errorResponse(401, 'unauthorized', 'Missing or invalid API key'))
+    })
+
+    // The dialog must be a fresh initial-mode request: empty field, error, focused input.
+    await waitFor(() => expect(getDialog()).toHaveAccessibleName('Enter your API key'))
+    const alert = getModalAlert()
+    expect(within(alert).getByText('API key rejected')).toBeInTheDocument()
+    expect(alert).toHaveTextContent(/Enter a valid key to continue/i)
+    expect(alert).toHaveTextContent(/CALCULATOR_API_KEY/)
+    expect(alert).toHaveTextContent(/Update API key/)
+    expect(getKeyInput()).toHaveValue('')
+    expect(getKeyInput()).not.toHaveAttribute('aria-invalid')
+    expect(storedKey()).toBeNull()
+    expect(screen.getByText('API key required')).toBeInTheDocument()
+    expect(getExpressionInput()).toHaveValue('2 + 2')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(document.body.style.overflow).toBe('hidden')
+    await waitFor(() => expect(document.activeElement).toBe(getKeyInput()))
+    expect(getSubmitButton()).toBeEnabled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Recovery works from the replaced dialog: verify the new key, then resubmit.
+    typeApiKey(NEW_KEY)
+    submitApiKey()
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
+    expect(storedKey()).toBe(NEW_KEY)
+    expect(getExpressionInput()).toHaveValue('2 + 2')
+
+    pressEnter()
+    expect(await within(getResultRegion()).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(getRequestHeader('X-API-Key', 1)).toBe(NEW_KEY)
+    expect(getRequestHeader('X-API-Key', 2)).toBe(NEW_KEY)
+  })
+
+  it('aborts and ignores an in-flight update verification when a calculation 401 remounts the dialog', async () => {
+    const pendingCalculation = deferred<Response>()
+    const pendingVerification = deferred<Response>()
+    let calculateCalls = 0
+    let pingCalls = 0
+    mockBackend({
+      calculate: () => {
+        calculateCalls += 1
+        return calculateCalls === 1
+          ? pendingCalculation.promise
+          : jsonResponse({ expression: '2 + 2', result: 16 })
+      },
+      ping: () => {
+        pingCalls += 1
+        return pingCalls === 1 ? pendingVerification.promise : jsonResponse({ message: 'pong' })
+      },
+    })
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+    fireEvent.click(getHeaderUpdateButton())
+    // Submit the prefilled key; the update verification ping stays pending.
+    submitApiKey()
+    expect(getVerifyingButton()).toBeDisabled()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // The older calculation 401 arrives while the update ping is still in flight.
+    await act(async () => {
+      pendingCalculation.resolve(errorResponse(401, 'unauthorized', 'Missing or invalid API key'))
+    })
+    await waitFor(() => expect(getDialog()).toHaveAccessibleName('Enter your API key'))
+    expect(getModalAlert()).toHaveTextContent('API key rejected')
+    expect(getKeyInput()).toHaveValue('')
+    expect(storedKey()).toBeNull()
+    expect(getSubmitButton()).toBeEnabled()
+    expect(within(getDialog()).queryByRole('button', { name: /verifying/i })).not.toBeInTheDocument()
+
+    // The abandoned update verification resolves late: it must not close the
+    // dialog, store anything, or replace the rejection error.
+    await act(async () => {
+      pendingVerification.resolve(jsonResponse({ message: 'pong' }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(getDialog()).toHaveAccessibleName('Enter your API key')
+    expect(getModalAlert()).toHaveTextContent('API key rejected')
+    expect(getKeyInput()).toHaveValue('')
+    expect(storedKey()).toBeNull()
+    expect(screen.getByText('API key required')).toBeInTheDocument()
+    expect(pingCalls).toBe(1)
+
+    // Verifying a new key afterwards still works normally.
+    typeApiKey(NEW_KEY)
+    submitApiKey()
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
+    expect(storedKey()).toBe(NEW_KEY)
+    expect(pingCalls).toBe(2)
+
+    pressEnter()
+    expect(await within(getResultRegion()).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(getRequestHeader('X-API-Key', 2)).toBe(NEW_KEY)
+    expect(getRequestHeader('X-API-Key', 3)).toBe(NEW_KEY)
   })
 
   it('ignores a stale 401 from a superseded request instead of opening the dialog', async () => {
@@ -2110,7 +2379,8 @@ describe('request lifecycle', () => {
     fireEvent.click(getHeaderUpdateButton())
     typeApiKey(NEW_KEY)
     submitApiKey()
-    await waitFor(() => expect(queryDialog()).not.toBeInTheDocument())
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
 
     // The key change clears stale calculation state and aborts the old request.
     await waitFor(() => expect(capturedSignal?.aborted).toBe(true))

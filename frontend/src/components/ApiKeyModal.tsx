@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent, KeyboardEvent } from 'react'
 import type { ApiKeyModalMode } from '../hooks/useApiKey'
 import {
@@ -61,8 +61,11 @@ export function ApiKeyModal({ mode, initialValue, initialError, onVerified }: Ap
 
   // Focus the field on open (selecting a prefilled current key so typing
   // replaces it while Enter verifies it unchanged), lock background scroll,
-  // and restore focus on unmount.
-  useEffect(() => {
+  // and restore focus/scroll on unmount. This is a layout effect so mount and
+  // cleanup are synchronous with DOM insertion/removal; focus and body
+  // overflow are restored in the same commit that removes the dialog, rather
+  // than racing downstream assertions/UI in a passive-effect tail.
+  useLayoutEffect(() => {
     const previous = document.activeElement
     previouslyFocusedRef.current =
       previous instanceof HTMLElement && previous !== document.body ? previous : null
@@ -149,11 +152,24 @@ export function ApiKeyModal({ mode, initialValue, initialError, onVerified }: Ap
     if (isVerifying) {
       return
     }
-    pendingSelectRef.current = true
-    setValue(initialValue)
+    const input = inputRef.current
+    const alreadyCurrent = value === initialValue
     setError(null)
     setShowKey(false)
-  }, [initialValue, isVerifying])
+    if (alreadyCurrent) {
+      // No value change means the [value] layout effect will never run; clear
+      // any pending flag and select directly so a later edit cannot trigger a
+      // stale select-all (which would make the next keystroke replace the key).
+      pendingSelectRef.current = false
+      input?.focus()
+      input?.select()
+      return
+    }
+    // The value changes, so the layout effect below will focus/select it after
+    // the commit. Only defer the selection in this branch.
+    pendingSelectRef.current = true
+    setValue(initialValue)
+  }, [initialValue, isVerifying, value])
 
   const handleSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {

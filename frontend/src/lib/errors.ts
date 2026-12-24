@@ -185,7 +185,7 @@ export function describeApiKeyRejectedAfterCalculation(): CalculationErrorInfo {
     title: 'API key rejected',
     message:
       'The API rejected the stored key. Enter the key that matches CALCULATOR_API_KEY in backend/.env to continue.',
-    hint: 'The rejected key was removed from this browser session. You can also change a saved key anytime with Update API key.',
+    hint: 'The rejected key was removed from this browser session. Enter a valid key to continue; you can update it later with Update API key.',
     inputInvalid: false,
   }
 }
