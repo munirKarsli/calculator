@@ -98,8 +98,10 @@ beforeEach(() => {
 })
 
 describe('environment configuration', () => {
-  it('defaults the base URL to http://localhost:8080 when unset or slashes only', () => {
+  it('defaults the base URL to http://localhost:8080 when unset, blank, or slashes only', () => {
     vi.stubEnv('VITE_API_BASE_URL', '')
+    expect(getApiBaseUrl()).toBe('http://localhost:8080')
+    vi.stubEnv('VITE_API_BASE_URL', '   ')
     expect(getApiBaseUrl()).toBe('http://localhost:8080')
     vi.stubEnv('VITE_API_BASE_URL', '///')
     expect(getApiBaseUrl()).toBe('http://localhost:8080')
@@ -108,6 +110,11 @@ describe('environment configuration', () => {
   it('trims whitespace and trailing slashes from the base URL', () => {
     vi.stubEnv('VITE_API_BASE_URL', '  https://api.example.test///  ')
     expect(getApiBaseUrl()).toBe('https://api.example.test')
+  })
+
+  it('preserves a path prefix on the base URL while stripping trailing slashes', () => {
+    vi.stubEnv('VITE_API_BASE_URL', '  https://gateway.example.test/calc///  ')
+    expect(getApiBaseUrl()).toBe('https://gateway.example.test/calc')
   })
 
   it('reads the base URL lazily and sends the explicitly passed key, trimming it', async () => {
@@ -281,6 +288,26 @@ describe('HTTP error mapping', () => {
     expect(error.message).not.toContain(API_KEY)
   })
 
+  it.each([
+    ['a decimal value (rounded up)', '1.5', 2],
+    ['a padded whole-second value', ' 30 ', 30],
+  ] as const)('parses a usable numeric Retry-After (%s)', async (_label, header, expected) => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(errorEnvelope('rate_limit_exceeded', 'Rate limit exceeded. Try again later.'), {
+        status: 429,
+        headers: { 'Retry-After': header },
+      }),
+    )
+
+    const error = await captureError(calculate('1 + 1'))
+
+    expect(error).toMatchObject({
+      status: 429,
+      code: 'rate_limit_exceeded',
+      retryAfterSeconds: expected,
+    })
+  })
+
   it('parses an HTTP-date Retry-After header on 429 responses', async () => {
     const now = Date.parse('2026-01-01T00:00:00Z')
     vi.spyOn(Date, 'now').mockReturnValue(now)
@@ -299,10 +326,32 @@ describe('HTTP error mapping', () => {
     expect(error.retryAfterSeconds).toBe(60)
   })
 
+  it('rounds a future HTTP-date Retry-After up to whole seconds', async () => {
+    const base = Date.parse('2026-01-01T00:00:00Z')
+    // 59.6 seconds remain: the hint must round up rather than truncate.
+    vi.spyOn(Date, 'now').mockReturnValue(base + 400)
+    fetchMock.mockResolvedValue(
+      jsonResponse(errorEnvelope('rate_limit_exceeded', 'Rate limit exceeded. Try again later.'), {
+        status: 429,
+        headers: { 'Retry-After': new Date(base + 60_000).toUTCString() },
+      }),
+    )
+
+    const error = await captureError(calculate('1 + 1'))
+
+    expect(error.retryAfterSeconds).toBe(60)
+  })
+
   it.each([
     ['a non-numeric, non-date value', 'soon'],
+    ['a blank value', '   '],
     ['zero seconds', '0'],
     ['negative seconds', '-5'],
+    ['positive Infinity', 'Infinity'],
+    ['NaN', 'NaN'],
+    ['an overflowing numeric value', '1e309'],
+    ['a value beyond the safe-integer range', '9007199254740992'],
+    ['an absurdly large finite delay', '1e300'],
     ['an HTTP-date in the past', 'Wed, 21 Oct 2015 07:28:00 GMT'],
   ])('ignores an unusable Retry-After header (%s)', async (_label, header) => {
     fetchMock.mockResolvedValue(
@@ -369,6 +418,18 @@ describe('HTTP error mapping', () => {
     expect(error.message).not.toContain(API_KEY)
   })
 
+  it('omits the status-text parentheses when the response has no reason phrase', async () => {
+    fetchMock.mockResolvedValue(new Response('upstream failed', { status: 503 }))
+
+    const error = await captureError(calculate('1 + 1'))
+
+    expect(error).toMatchObject({
+      status: 503,
+      code: 'http_error',
+      message: 'The API returned HTTP 503.',
+    })
+  })
+
   it('falls back to a sensible message for non-JSON error bodies', async () => {
     fetchMock.mockResolvedValue(
       new Response('Bad Gateway', {
@@ -418,6 +479,51 @@ describe('HTTP error mapping', () => {
       'http_error',
       'The API returned HTTP 400 (Bad Request).',
     ],
+    ['a JSON array body', [], 'http_error', 'The API returned HTTP 400 (Bad Request).'],
+    ['a JSON null body', null, 'http_error', 'The API returned HTTP 400 (Bad Request).'],
+    ['a JSON string body', 'nope', 'http_error', 'The API returned HTTP 400 (Bad Request).'],
+    [
+      'a null error field',
+      { error: null },
+      'http_error',
+      'The API returned HTTP 400 (Bad Request).',
+    ],
+    [
+      'an array error field',
+      { error: [] },
+      'http_error',
+      'The API returned HTTP 400 (Bad Request).',
+    ],
+    [
+      'a non-string code',
+      { error: { code: 42, message: 'nope' } },
+      'http_error',
+      'The API returned HTTP 400 (Bad Request).',
+    ],
+    [
+      'a non-string message',
+      { error: { code: 'invalid_expression', message: 42 } },
+      'invalid_expression',
+      'The API reported "invalid_expression".',
+    ],
+    [
+      'a blank message',
+      { error: { code: 'invalid_expression', message: '   ' } },
+      'invalid_expression',
+      'The API reported "invalid_expression".',
+    ],
+    [
+      'a padded code and message',
+      { error: { code: '  invalid_expression  ', message: '  Unexpected token  ' } },
+      'invalid_expression',
+      'Unexpected token',
+    ],
+    [
+      'extra envelope fields',
+      { error: { code: 'invalid_expression', message: 'bad syntax', request_id: 'abc' }, request_id: 'abc' },
+      'invalid_expression',
+      'bad syntax',
+    ],
   ])('handles a malformed error envelope (%s)', async (_label, body, code, message) => {
     fetchMock.mockResolvedValue(jsonResponse(body, { status: 400, statusText: 'Bad Request' }))
 
@@ -440,8 +546,11 @@ describe('HTTP error mapping', () => {
     expect(error.message).not.toContain(API_KEY)
   })
 
-  it('rethrows aborts instead of reporting them as network failures', async () => {
-    const abortError = new DOMException('The request was aborted.', 'AbortError')
+  it.each([
+    ['a DOMException', new DOMException('The request was aborted.', 'AbortError')],
+    ['an Error named AbortError', Object.assign(new Error('The request was aborted.'), { name: 'AbortError' })],
+    ['an abort-like object', { name: 'AbortError' }],
+  ] as const)('rethrows %s from fetch instead of reporting a network failure', async (_label, abortError) => {
     fetchMock.mockRejectedValue(abortError)
 
     await expect(calculate('1 + 1')).rejects.toBe(abortError)
@@ -457,6 +566,13 @@ describe('HTTP error mapping', () => {
   it('rethrows an AbortError raised while reading an error response body', async () => {
     const abortError = new DOMException('The response body was aborted.', 'AbortError')
     fetchMock.mockResolvedValue(responseWithFailingBody(400, 'Bad Request', abortError))
+
+    await expect(calculate('1 + 1')).rejects.toBe(abortError)
+  })
+
+  it('rethrows an Error named AbortError raised while reading a response body', async () => {
+    const abortError = Object.assign(new Error('The response body was aborted.'), { name: 'AbortError' })
+    fetchMock.mockResolvedValue(responseWithFailingBody(200, 'OK', abortError))
 
     await expect(calculate('1 + 1')).rejects.toBe(abortError)
   })
@@ -488,10 +604,45 @@ describe('HTTP error mapping', () => {
   })
 
   it.each([
+    ['the cache-miss shape (cached:false)', { expression: '1 + 1', result: 2, cached: false }, 2],
+    ['the cache-hit shape (cached:true)', { expression: '1 + 1', result: 2, cached: true }, 2],
+    ['an unknown additive field', { expression: '1 + 1', result: 2, cached: false, request_id: 'abc' }, 2],
+    ['a malformed cached value (tolerated, never surfaced)', { expression: '1 + 1', result: 2, cached: 'yes' }, 2],
+    ['a zero result', { expression: '0 - 0', result: 0 }, 0],
+  ] as const)('accepts %s and returns only the echoed expression and result', async (_label, body, expected) => {
+    fetchMock.mockResolvedValue(jsonResponse(body))
+
+    await expect(calculate('1 + 1')).resolves.toEqual({ expression: body.expression, result: expected })
+  })
+
+  it('preserves a negative-zero result from JSON without normalizing it in the transport', async () => {
+    fetchMock.mockResolvedValue(
+      new Response('{"expression":"-0","result":-0}', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+
+    const response = await calculate('-0')
+
+    expect(response.expression).toBe('-0')
+    expect(Object.is(response.result, -0)).toBe(true)
+  })
+
+  it.each([
     ['a non-JSON body', new Response('ok', { status: 200, statusText: 'OK' })],
     ['an empty body', new Response('', { status: 200, statusText: 'OK' })],
+    ['a truncated JSON body', new Response('{"expression":"1 + 1",', { status: 200, headers: { 'Content-Type': 'application/json' } })],
     ['a JSON null payload', jsonResponse(null)],
+    ['a JSON array payload', jsonResponse([])],
+    ['a JSON string payload', jsonResponse('ok')],
+    ['a JSON number payload', jsonResponse(42)],
+    ['an empty JSON object', jsonResponse({})],
+    ['a non-string echo', jsonResponse({ expression: 42, result: 2 })],
     ['a string result', jsonResponse({ expression: '1 + 1', result: '2' })],
+    ['a null result', jsonResponse({ expression: '1 + 1', result: null })],
+    ['a boolean result', jsonResponse({ expression: '1 + 1', result: true })],
+    ['an array result', jsonResponse({ expression: '1 + 1', result: [2] })],
     ['a missing echo', jsonResponse({ result: 2 })],
     ['a missing result', jsonResponse({ expression: '1 + 1' })],
     [

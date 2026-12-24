@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -457,6 +459,20 @@ func TestCalculateRequestValidation(t *testing.T) {
 			wantMessage: invalidRequestBodyMessage,
 		},
 		{
+			name:        "whitespace-only body",
+			body:        "  \n\t ",
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
+			name:        "invalid UTF-8 outside JSON string",
+			body:        "{\"expression\":\"1+1\"}\xff",
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
 			name:        "expression is not a string",
 			body:        `{"expression": 42}`,
 			wantStatus:  http.StatusBadRequest,
@@ -567,6 +583,20 @@ func TestCalculateRequestValidation(t *testing.T) {
 			wantStatus:  http.StatusBadRequest,
 			wantCode:    invalidRequestCode,
 			wantMessage: missingExpressionMessage,
+		},
+		{
+			name:        "duplicate field first value wrong type",
+			body:        `{"expression":42,"expression":"1 + 1"}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
+		},
+		{
+			name:        "duplicate field last value wrong type",
+			body:        `{"expression":"1 + 1","expression":42}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    invalidRequestCode,
+			wantMessage: invalidRequestBodyMessage,
 		},
 		{
 			name:        "top-level null",
@@ -770,6 +800,11 @@ func TestCalculateInvalidUTF8(t *testing.T) {
 			name:        "lone surrogate escape",
 			body:        `{"expression":"\ud800"}`,
 			wantMessage: "Invalid character '\ufffd' at position 1",
+		},
+		{
+			name:        "valid surrogate pair decodes to one rune",
+			body:        `{"expression":"\ud83d\ude00"}`,
+			wantMessage: "Invalid character '😀' at position 1",
 		},
 	}
 
@@ -1519,4 +1554,184 @@ func TestCalculateConcurrentWarmCacheHits(t *testing.T) {
 	if got, ok := env.cache.Get(expr); !ok || got != sentinel {
 		t.Errorf("cache after concurrent hits = (%v, %v), want (%v, true)", got, ok, sentinel)
 	}
+}
+
+// TestWriteCalculatorErrorUnexpectedError covers the defensive 500 branch of
+// writeCalculatorError directly. The calculator engine returns only
+// *calculator.Error for client input, so this branch is unreachable through
+// HTTP; calling the unexported mapping helper with a generic error pins the
+// fallback without adding an injectable production seam. The client must see the
+// standard 500 envelope with no cached field and no internal detail, while the
+// log records the stage and the underlying error for operators.
+func TestWriteCalculatorErrorUnexpectedError(t *testing.T) {
+	tests := []struct {
+		name  string
+		stage string
+	}{
+		{name: "compile stage", stage: "compile"},
+		{name: "evaluation stage", stage: "evaluation"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			rec := httptest.NewRecorder()
+			const internalDetail = "unexpected engine failure: internal canary 7c2d"
+
+			writeCalculatorError(rec, logger, errors.New(internalDetail), tt.stage)
+
+			decodeError(t, rec, http.StatusInternalServerError, internalErrorCode, internalErrorMessage)
+			assertErrorHasNoCachedField(t, rec)
+			for _, leak := range []string{internalDetail, "internal canary", testAPIKey, "expression"} {
+				if strings.Contains(rec.Body.String(), leak) {
+					t.Errorf("response leaked %q: %s", leak, rec.Body.String())
+				}
+			}
+
+			entries := decodeLogEntries(t, logs.Bytes())
+			if len(entries) != 1 {
+				t.Fatalf("log entries = %d, want 1", len(entries))
+			}
+			entry := entries[0]
+			if got, want := entry["msg"], "calculate: unexpected "+tt.stage+" error"; got != want {
+				t.Errorf("log msg = %v, want %q", got, want)
+			}
+			if entry["error"] != internalDetail {
+				t.Errorf("log error = %v, want the internal error for operators", entry["error"])
+			}
+			for key := range entry {
+				switch key {
+				case "time", "level", "msg", "error":
+				default:
+					t.Errorf("unexpected log field %q (must not log expressions or request data)", key)
+				}
+			}
+			if strings.Contains(logs.String(), testAPIKey) {
+				t.Errorf("logs contain the API key: %s", logs.String())
+			}
+		})
+	}
+}
+
+// TestRequestOrderingUnderRateLimit pins the request pipeline order for
+// malformed/unacceptable requests:
+//
+//	auth -> rate limit -> Content-Type -> body/JSON -> Compile -> cache -> Evaluate
+//
+// Rejections after the limiter (415, malformed JSON) still consume the client's
+// token; auth failures and missing content types rejected earlier do not; and an
+// exhausted bucket is rejected with 429 before the body is parsed or a content
+// type is examined. Compilation-before-cache and cache-before-evaluation are
+// pinned by TestCalculateValidationPrecedesCache and
+// TestCalculateAuthAndRateLimitPrecedeCache.
+func TestRequestOrderingUnderRateLimit(t *testing.T) {
+	const malformedBody = `{"expression":`
+
+	t.Run("malformed JSON spends quota before validation fails", func(t *testing.T) {
+		env := newTestEnv(t, 1, time.Minute)
+
+		rec := postCalculate(env, malformedBody, nil)
+		decodeError(t, rec, http.StatusBadRequest, invalidRequestCode, invalidRequestBodyMessage)
+		if got := rec.Header().Get(ratelimit.LimitHeader); got != "1" {
+			t.Errorf("%s = %q, want %q", ratelimit.LimitHeader, got, "1")
+		}
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "0" {
+			t.Errorf("%s = %q, want %q (malformed request spent the token)", ratelimit.RemainingHeader, got, "0")
+		}
+
+		// The token is gone: a valid request from the same client is limited,
+		// with a full minute until the single token refills.
+		rec = postCalculate(env, calculateBody(t, "1 + 1"), nil)
+		decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
+		if got := rec.Header().Get(ratelimit.LimitHeader); got != "1" {
+			t.Errorf("429 %s = %q, want %q", ratelimit.LimitHeader, got, "1")
+		}
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "0" {
+			t.Errorf("429 %s = %q, want %q", ratelimit.RemainingHeader, got, "0")
+		}
+		if got := rec.Header().Get(ratelimit.RetryAfterHeader); got != "60" {
+			t.Errorf("429 %s = %q, want %q", ratelimit.RetryAfterHeader, got, "60")
+		}
+	})
+
+	t.Run("unsupported content type also spends quota before rejection", func(t *testing.T) {
+		env := newTestEnv(t, 1, time.Minute)
+
+		rec := doRequestWithBody(env.handler, http.MethodPost, calculatePath, malformedBody, map[string]string{
+			"X-API-Key":    testAPIKey,
+			"Content-Type": "text/plain",
+		})
+		decodeError(t, rec, http.StatusUnsupportedMediaType, unsupportedMediaTypeCode, unsupportedMediaTypeMessage)
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "0" {
+			t.Errorf("%s = %q, want %q (415 spent the token)", ratelimit.RemainingHeader, got, "0")
+		}
+
+		rec = postCalculate(env, calculateBody(t, "1 + 1"), nil)
+		decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
+	})
+
+	t.Run("authentication failures consume no quota and precede validation", func(t *testing.T) {
+		env := newTestEnv(t, 1, time.Minute)
+
+		rejected := []struct {
+			name    string
+			headers map[string]string
+		}{
+			{name: "missing key", headers: map[string]string{"Content-Type": "application/json"}},
+			{name: "wrong key", headers: map[string]string{"Content-Type": "application/json", "X-API-Key": "wrong-key"}},
+			{name: "wrong-case key", headers: map[string]string{"Content-Type": "application/json", "X-API-Key": strings.ToUpper(testAPIKey)}},
+		}
+		for _, tt := range rejected {
+			rec := doRequestWithBody(env.handler, http.MethodPost, calculatePath, malformedBody, tt.headers)
+			decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+			if got := rec.Header().Get(ratelimit.LimitHeader); got != "" {
+				t.Errorf("%s: %s = %q on 401, want empty", tt.name, ratelimit.LimitHeader, got)
+			}
+		}
+
+		// No quota was consumed by the 401s: a valid key reaches body validation
+		// and spends the token there.
+		rec := postCalculate(env, malformedBody, nil)
+		decodeError(t, rec, http.StatusBadRequest, invalidRequestCode, invalidRequestBodyMessage)
+		if got := rec.Header().Get(ratelimit.RemainingHeader); got != "0" {
+			t.Errorf("after auth failures: %s = %q, want %q", ratelimit.RemainingHeader, got, "0")
+		}
+		rec = postCalculate(env, calculateBody(t, "1 + 1"), nil)
+		decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
+	})
+
+	t.Run("exhausted bucket rejects malformed request with 429 before parsing", func(t *testing.T) {
+		env := newTestEnv(t, 1, time.Minute)
+
+		// Spend the single token with a valid request.
+		rec := doRequest(env.handler, http.MethodGet, "/api/v1/ping", map[string]string{"X-API-Key": testAPIKey})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("priming ping: status = %d, want 200", rec.Code)
+		}
+
+		// Malformed JSON gets 429, not 400: body parsing is behind the limiter.
+		for _, name := range []string{"malformed JSON", "valid JSON"} {
+			body := malformedBody
+			if name == "valid JSON" {
+				body = calculateBody(t, "1 + 1")
+			}
+			rec = postCalculate(env, body, nil)
+			decodeError(t, rec, http.StatusTooManyRequests, "rate_limit_exceeded", "Rate limit exceeded. Try again later.")
+			if got := rec.Header().Get(ratelimit.RetryAfterHeader); got != "60" {
+				t.Errorf("%s: 429 %s = %q, want %q", name, ratelimit.RetryAfterHeader, got, "60")
+			}
+		}
+
+		// Auth still runs before the limiter: wrong/missing keys get 401, not 429.
+		rec = postCalculate(env, malformedBody, map[string]string{"X-API-Key": "wrong-key"})
+		decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+		rec = doRequestWithBody(env.handler, http.MethodPost, calculatePath, malformedBody, map[string]string{"Content-Type": "application/json"})
+		decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+
+		// The public health endpoint remains available while the client is limited.
+		if health := doRequest(env.handler, http.MethodGet, "/healthz", nil); health.Code != http.StatusOK {
+			t.Errorf("health while limited: status = %d, want 200", health.Code)
+		}
+	})
 }

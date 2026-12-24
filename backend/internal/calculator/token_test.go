@@ -1,6 +1,8 @@
 package calculator
 
 import (
+	"math"
+	"math/big"
 	"reflect"
 	"strings"
 	"testing"
@@ -374,4 +376,62 @@ func TestTokenKindString(t *testing.T) {
 			t.Errorf("tokenKind(%d).String() = %q, want %q", int(tt.kind), got, tt.want)
 		}
 	}
+}
+
+// TestTokenizeMaxFloat64Boundary pins the exact finite boundary for numeric
+// literals. strconv.ParseFloat rounds to nearest-even: MaxFloat64 and values
+// just below the halfway point to 2^1024 stay finite, while the halfway point
+// itself is a tie that rounds to even (2^1024, infinite) and must be rejected as
+// numeric_overflow rather than silently becoming +Inf.
+func TestTokenizeMaxFloat64Boundary(t *testing.T) {
+	// MaxFloat64 = (2^53 - 1) * 2^971; the next representable float64 is
+	// 2^1024. Their rounding boundary is (2^54 - 1) * 2^970.
+	maxExact := new(big.Int).Lsh(new(big.Int).SetUint64(1<<53-1), 971)
+	boundary := new(big.Int).Lsh(new(big.Int).SetUint64(1<<54-1), 970)
+	shortest := "17976931348623157" + strings.Repeat("0", 292) // shortest round-trip literal for MaxFloat64
+
+	tests := []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{name: "exact MaxFloat64 integer literal", input: maxExact.String()},
+		{name: "shortest round-trip literal", input: shortest},
+		{name: "one below the rounding boundary", input: new(big.Int).Sub(boundary, big.NewInt(1)).String()},
+		{name: "exact rounding boundary overflows", input: boundary.String(), wantErr: true},
+		{name: "shortest literal plus one in its last digit overflows", input: "17976931348623159" + strings.Repeat("0", 292), wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tokens, err := tokenize(tt.input)
+			if tt.wantErr {
+				if tokens != nil {
+					t.Errorf("tokens = %v, want nil on error", tokens)
+				}
+				assertError(t, err, CodeNumericOverflow, "Number is out of range for float64", 1)
+				return
+			}
+			if err != nil {
+				t.Fatalf("tokenize error = %v, want success", err)
+			}
+			if len(tokens) != 2 || tokens[0].kind != tokenNumber {
+				t.Fatalf("tokens = %+v, want number followed by EOF", tokens)
+			}
+			if tokens[0].value != math.MaxFloat64 {
+				t.Errorf("value = %v, want math.MaxFloat64 (%v)", tokens[0].value, math.MaxFloat64)
+			}
+		})
+	}
+
+	t.Run("leading whitespace keeps the literal position", func(t *testing.T) {
+		input := "  " + shortest
+		tokens, err := tokenize(input)
+		if err != nil {
+			t.Fatalf("tokenize error = %v, want success", err)
+		}
+		if len(tokens) != 2 || tokens[0].value != math.MaxFloat64 || tokens[0].pos != 3 {
+			t.Errorf("tokens = %+v, want number MaxFloat64 at position 3", tokens)
+		}
+	})
 }

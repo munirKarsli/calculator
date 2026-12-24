@@ -570,3 +570,41 @@ func TestEvaluateDefensiveDefaults(t *testing.T) {
 		}
 	})
 }
+
+// TestEvaluateMaxFloat64Boundaries pins arithmetic at the finite float64 limit
+// using the exact MaxFloat64 literal: identity and shrinking operations keep
+// the value finite, while any operation that rounds past MaxFloat64 reports
+// numeric_overflow at the operator that produced it. One is far below the ULP
+// at MaxFloat64, so MaxFloat64 + 1 rounds back to MaxFloat64 rather than
+// overflowing.
+func TestEvaluateMaxFloat64Boundaries(t *testing.T) {
+	maxLiteral := "17976931348623157" + strings.Repeat("0", 292) // parses to MaxFloat64
+	max := math.MaxFloat64
+
+	t.Run("finite operations at the boundary", func(t *testing.T) {
+		runSuccessCases(t, []successCase{
+			{expr: maxLiteral, want: max},
+			{expr: maxLiteral + " * 1", want: max},
+			{expr: maxLiteral + " + 1", want: max},
+			{expr: maxLiteral + " / 2", want: max / 2},
+			{expr: maxLiteral + " - " + maxLiteral, want: 0},
+			{expr: "-" + maxLiteral, want: -max},
+			{expr: "sqrt(" + maxLiteral + ")", want: math.Sqrt(max)},
+			{expr: maxLiteral + " ^ 1", want: max},
+			{expr: maxLiteral + " * 0", want: 0},
+		})
+	})
+
+	t.Run("operations past MaxFloat64 overflow", func(t *testing.T) {
+		const msg = "Numeric overflow"
+		opPos := len(maxLiteral) + 2 // "<max> <op> ..." operator position
+		runErrorCases(t, []errorCase{
+			{name: "addition", expr: maxLiteral + " + " + maxLiteral, code: CodeNumericOverflow, message: msg, pos: opPos},
+			{name: "multiplication by two", expr: maxLiteral + " * 2", code: CodeNumericOverflow, message: msg, pos: opPos},
+			{name: "multiplication by one and a half", expr: maxLiteral + " * 1.5", code: CodeNumericOverflow, message: msg, pos: opPos},
+			{name: "division by half", expr: maxLiteral + " / 0.5", code: CodeNumericOverflow, message: msg, pos: opPos},
+			{name: "power of two", expr: maxLiteral + " ^ 2", code: CodeNumericOverflow, message: msg, pos: opPos},
+			{name: "overflow inside sqrt argument", expr: "sqrt(" + maxLiteral + " * 2)", code: CodeNumericOverflow, message: msg, pos: len("sqrt(") + len(maxLiteral) + 2},
+		})
+	})
+}

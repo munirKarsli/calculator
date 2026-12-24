@@ -32,8 +32,13 @@ describe('describeEmptyExpression', () => {
 })
 
 describe('describeCalculationError', () => {
-  it('maps unknown thrown values to a generic error', () => {
-    const info = describeCalculationError(new Error('boom'))
+  it.each<[string, unknown]>([
+    ['an Error', new Error('boom')],
+    ['a string', 'boom'],
+    ['null', null],
+    ['a plain object', { code: 'boom' }],
+  ])('maps %s thrown value to a generic error', (_label, thrown) => {
+    const info = describeCalculationError(thrown)
 
     expect(info).toMatchObject({
       tone: 'danger',
@@ -223,6 +228,19 @@ describe('describeCalculationError', () => {
       expect(info.hint).toBeTruthy()
     },
   )
+
+  it.each([
+    ['unauthorized', 400, 'API key rejected', 'danger'],
+    ['rate_limit_exceeded', 400, 'Rate limit reached', 'warning'],
+    ['internal_error', 400, 'Server error', 'danger'],
+  ] as const)('routes a %s code at unexpected HTTP %i to %s', (code, status, title, tone) => {
+    const info = describeCalculationError(
+      apiError({ status, code, message: 'Odd response from a proxy' }),
+    )
+
+    expect(info).toMatchObject({ title, tone, status, code, inputInvalid: false })
+    expect(info.hint).toBeTruthy()
+  })
 
   it('maps a status-0 ApiError with an unknown code to the unreachable message', () => {
     const info = describeCalculationError(
@@ -602,6 +620,36 @@ describe('API key dialog copy', () => {
       apiError({ status: 405, code: 'method_not_allowed', message: 'Method not allowed' }),
     )
     expect(method.message).toMatch(/GET \/api\/v1\/ping/)
+  })
+
+  it('falls back to calculation copy for generic 4xx verification errors and routes by code', () => {
+    const generic = describeApiKeyVerificationError(
+      apiError({ status: 400, code: 'mystery_code', message: 'Odd proxy response' }),
+    )
+    expect(generic).toMatchObject({
+      title: 'Request failed',
+      status: 400,
+      code: 'mystery_code',
+      inputInvalid: false,
+    })
+    expect(generic.message).toContain('HTTP 400')
+    expect(generic.hint).toMatch(/backend logs/i)
+
+    const internal = describeApiKeyVerificationError(
+      apiError({ status: 400, code: 'internal_error', message: 'Odd proxy response' }),
+    )
+    expect(internal).toMatchObject({ title: 'Server error', status: 400, code: 'internal_error' })
+    expect(internal.message).toMatch(/while verifying the key/i)
+
+    const unauthorized = describeApiKeyVerificationError(
+      apiError({ status: 400, code: 'unauthorized', message: 'Odd proxy response' }),
+    )
+    expect(unauthorized).toMatchObject({ title: 'API key rejected', inputInvalid: true })
+
+    const statusOnly = describeApiKeyVerificationError(
+      apiError({ status: 401, code: 'http_error', message: 'Unauthorized' }),
+    )
+    expect(statusOnly).toMatchObject({ title: 'API key rejected', status: 401, inputInvalid: true })
   })
 
   it('maps a missing key to the empty-key message and unknown throwables to generic copy', () => {

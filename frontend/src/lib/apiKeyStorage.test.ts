@@ -29,6 +29,12 @@ describe('API key session storage', () => {
     expect(readStoredApiKey()).toBe(KEY)
   })
 
+  it('trims a padded value that was already in sessionStorage', () => {
+    sessionStorage.setItem(API_KEY_STORAGE_KEY, `  ${KEY}  `)
+
+    expect(readStoredApiKey()).toBe(KEY)
+  })
+
   it('never reads or writes localStorage', () => {
     localStorage.setItem(API_KEY_STORAGE_KEY, 'stale-local-key')
     expect(readStoredApiKey()).toBeNull()
@@ -62,25 +68,41 @@ describe('API key session storage', () => {
     expect(sessionStorage.getItem(API_KEY_STORAGE_KEY)).toBeNull()
   })
 
-  it('degrades gracefully when sessionStorage throws', () => {
-    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('storage blocked')
-    })
-    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('storage blocked')
-    })
-    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+  it('returns null when sessionStorage.getItem throws', () => {
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('storage blocked')
     })
 
-    expect(() => {
-      expect(readStoredApiKey()).toBeNull()
-      storeApiKey(KEY)
-      clearStoredApiKey()
-    }).not.toThrow()
+    expect(readStoredApiKey()).toBeNull()
+    expect(spy).toHaveBeenCalled()
+  })
 
-    expect(getItem).toHaveBeenCalled()
-    expect(setItem).toHaveBeenCalled()
-    expect(removeItem).toHaveBeenCalled()
+  it('swallows a sessionStorage.setItem failure when storing', () => {
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage blocked')
+    })
+
+    expect(() => storeApiKey(KEY)).not.toThrow()
+    expect(spy).toHaveBeenCalled()
+  })
+
+  it('swallows a sessionStorage.removeItem failure when clearing', () => {
+    const spy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('storage blocked')
+    })
+
+    expect(() => clearStoredApiKey()).not.toThrow()
+    expect(spy).toHaveBeenCalled()
+  })
+
+  it('treats an unavailable sessionStorage getter as absent storage', () => {
+    const getter = vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => {
+      throw new DOMException('storage blocked', 'SecurityError')
+    })
+
+    expect(readStoredApiKey()).toBeNull()
+    expect(() => storeApiKey(KEY)).not.toThrow()
+    expect(() => clearStoredApiKey()).not.toThrow()
+    expect(getter).toHaveBeenCalled()
   })
 })

@@ -751,3 +751,55 @@ func TestAllowRetryAfterProportions(t *testing.T) {
 		})
 	}
 }
+
+// TestAllowClockMovingBackwards pins monotonic behavior when an injected clock
+// jumps backwards: no tokens are conjured, the bucket's reference timestamp is
+// not rewound, and a later forward advance refills only the time elapsed since
+// the bucket's real last use. Cleanup uses the same elapsed-time guard.
+func TestAllowClockMovingBackwards(t *testing.T) {
+	clock := newFakeClock()
+	l := newTestLimiter(clock, 2, 10*time.Second) // one token per 5s
+
+	for i := 0; i < 2; i++ {
+		if d := l.Allow("client"); !d.Allowed {
+			t.Fatalf("request %d: Allowed = false, want true", i+1)
+		}
+	}
+
+	// Rewind 5s: the bucket stays empty and the retry delay is unchanged.
+	clock.Advance(-5 * time.Second)
+	d := l.Allow("client")
+	if d.Allowed {
+		t.Fatal("Allow with a rewound clock = true, want false")
+	}
+	if d.Remaining != 0 {
+		t.Errorf("Remaining = %d, want 0", d.Remaining)
+	}
+	if d.RetryAfter != 5*time.Second {
+		t.Errorf("RetryAfter = %v, want %v", d.RetryAfter, 5*time.Second)
+	}
+	if got := bucketCount(l); got != 1 {
+		t.Errorf("bucket count after rewound clock = %d, want 1 (no early cleanup)", got)
+	}
+
+	// Move to t0+5s (10s after the rewound instant, 5s after the real last
+	// use). Only the 5s since the real last use count, so exactly one token is
+	// available; if the rewind had moved the bucket timestamp back, two would be.
+	clock.Advance(10 * time.Second)
+	d = l.Allow("client")
+	if !d.Allowed || d.Remaining != 0 {
+		t.Fatalf("after forward advance: Allowed = %v, Remaining = %d, want true, 0", d.Allowed, d.Remaining)
+	}
+	if d := l.Allow("client"); d.Allowed {
+		t.Fatal("second Allow at the same instant = true, want false (only one token refilled)")
+	}
+
+	// A rewound clock must not prune a recently used bucket.
+	clock.Advance(-time.Minute)
+	if d := l.Allow("other"); !d.Allowed {
+		t.Fatal("other client after rewind: Allowed = false, want true")
+	}
+	if got := bucketKeys(l); !got["client"] || !got["other"] {
+		t.Errorf("buckets after rewind and new client = %v, want client and other retained", got)
+	}
+}

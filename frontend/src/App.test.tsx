@@ -280,7 +280,7 @@ interface BackendHandlers {
 
 function mockBackend(handlers: BackendHandlers = {}) {
   const calculateRoute: CalculateHandler =
-    handlers.calculate ?? ((expression) => jsonResponse({ expression, result: 16 }))
+    handlers.calculate ?? ((expression) => jsonResponse({ expression, result: 16, cached: false }))
   const pingRoute: PingHandler = handlers.ping ?? (() => jsonResponse({ message: 'pong' }))
 
   fetchMock.mockImplementation(async (input, init) => {
@@ -693,6 +693,38 @@ describe('calculator page', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('builds nested parentheses from the keypad and sends them verbatim to the API', async () => {
+    mockCalculate((expression) => jsonResponse({ expression, result: 20, cached: false }))
+    render(<App />)
+
+    for (const key of [
+      'Open parenthesis',
+      'Open parenthesis',
+      '2',
+      'Add',
+      '3',
+      'Close parenthesis',
+      'Multiply',
+      '4',
+      'Close parenthesis',
+    ]) {
+      pressKey(key)
+    }
+
+    const input = getExpressionInput()
+    expect(input).toHaveValue('((2+3)*4)')
+    expect(input.selectionStart).toBe(9)
+
+    fireEvent.click(within(getKeypad()).getByRole('button', { name: 'Calculate' }))
+    const region = getResultRegion()
+    expect(await within(region).findByText('20')).toBeInTheDocument()
+    expect(within(region).getByText('((2+3)*4)')).toBeInTheDocument()
+    expect(lastRequestBody()).toEqual({ expression: '((2+3)*4)' })
+    expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(queryDialog()).toBeNull()
+  })
+
   it('inserts at the caret, deletes selection-aware with backspace, and clears', () => {
     mockBackend()
     render(<App />)
@@ -908,37 +940,49 @@ describe('calculation errors from the backend', () => {
     expect(within(alert).getByText('rate_limit_exceeded')).toBeInTheDocument()
   })
 
-  it('falls back to a wait hint on 429 without Retry-After, then recovers on retry', async () => {
-    let calls = 0
-    mockCalculate((expression) => {
-      calls += 1
-      return calls === 1
-        ? errorResponse(429, 'rate_limit_exceeded', 'Rate limit exceeded. Try again later.')
-        : jsonResponse({ expression, result: 4 })
-    })
-    render(<App />)
+  it.each([
+    ['without Retry-After', null],
+    ['with a malformed Retry-After', 'soon'],
+    ['with an unrepresentable huge Retry-After', '1e300'],
+  ] as const)(
+    'falls back to a wait hint on 429 %s, then recovers on retry',
+    async (_label, retryAfter) => {
+      let calls = 0
+      mockCalculate((expression) => {
+        calls += 1
+        return calls === 1
+          ? errorResponse(
+              429,
+              'rate_limit_exceeded',
+              'Rate limit exceeded. Try again later.',
+              retryAfter === null ? {} : { headers: { 'Retry-After': retryAfter } },
+            )
+          : jsonResponse({ expression, result: 4 })
+      })
+      render(<App />)
 
-    typeExpression('2 + 2')
-    pressEnter()
+      typeExpression('2 + 2')
+      pressEnter()
 
-    const alert = await screen.findByRole('alert')
-    expect(within(alert).getByText('Rate limit reached')).toBeInTheDocument()
-    expect(within(alert).getByText(/wait a moment, then try again/i)).toBeInTheDocument()
-    expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
-    const input = getExpressionInput()
-    expect(input).not.toHaveAttribute('aria-invalid')
-    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+      const alert = await screen.findByRole('alert')
+      expect(within(alert).getByText('Rate limit reached')).toBeInTheDocument()
+      expect(within(alert).getByText(/wait a moment, then try again/i)).toBeInTheDocument()
+      expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
+      const input = getExpressionInput()
+      expect(input).not.toHaveAttribute('aria-invalid')
+      expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
 
-    // Retrying the same expression replaces the error with the new result.
-    pressEnter()
-    const region = getResultRegion()
-    expect(await within(region).findByText('4')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(input).not.toHaveAttribute('aria-invalid')
-    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
-    expect(within(region).getByText('2 + 2')).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-  })
+      // Retrying the same expression replaces the error with the new result.
+      pressEnter()
+      const region = getResultRegion()
+      expect(await within(region).findByText('4')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(input).not.toHaveAttribute('aria-invalid')
+      expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
+      expect(within(region).getByText('2 + 2')).toBeInTheDocument()
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    },
+  )
 
   it('shows a server-error message for 500 responses', async () => {
     mockCalculate(() => errorResponse(500, 'internal_error', 'Internal server error'))
@@ -2028,6 +2072,44 @@ describe('calculation 401 and session recovery', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('treats a 401 without an error envelope from calculate as an auth rejection and recovers', async () => {
+    let calls = 0
+    mockBackend({
+      calculate: () => {
+        calls += 1
+        return calls === 1
+          ? new Response('Unauthorized', {
+              status: 401,
+              statusText: 'Unauthorized',
+              headers: { 'Content-Type': 'text/plain' },
+            })
+          : jsonResponse({ expression: '2 + 2', result: 4, cached: false })
+      },
+    })
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAccessibleName('Enter your API key')
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('API key rejected')
+    expect(storedKey()).toBeNull()
+    expect(getExpressionInput()).toHaveValue('2 + 2')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+
+    typeApiKey(NEW_KEY)
+    submitApiKey()
+    await waitForDialogClosed()
+    await waitForFocusAndScrollRestored()
+    expect(storedKey()).toBe(NEW_KEY)
+
+    pressEnter()
+    expect(await within(getResultRegion()).findByText('4')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(getRequestHeader('X-API-Key', 2)).toBe(NEW_KEY)
+  })
+
   it('resets an open Update dialog to initial mode with the rejection error when an in-flight calculation returns 401', async () => {
     const pendingCalculation = deferred<Response>()
     let calculateCalls = 0
@@ -2224,6 +2306,34 @@ describe('result display', () => {
       expect(document.body.textContent).not.toContain(API_KEY)
     },
   )
+
+  it.each([
+    ['a cache miss', '{"expression":"2 + 2","result":4,"cached":false}'],
+    ['a cache hit', '{"expression":"2 + 2","result":4,"cached":true}'],
+    ['a cache hit whose cached field is malformed', '{"expression":"2 + 2","result":4,"cached":"yes"}'],
+  ] as const)('renders the API result for %s (additive cached field is ignored)', async (_label, rawBody) => {
+    mockCalculate(
+      () =>
+        new Response(rawBody, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    )
+    render(<App />)
+
+    typeExpression('2 + 2')
+    pressEnter()
+
+    const region = getResultRegion()
+    expect(await within(region).findByText('4')).toBeInTheDocument()
+    expect(within(region).getByText('2 + 2')).toBeInTheDocument()
+    expect(within(region).getByText(/from go api/i)).toBeInTheDocument()
+    // The UI intentionally does not surface cache state; the field is tolerated
+    // (even when malformed) because the parser reads only expression and result.
+    expect(region).not.toHaveTextContent(/cached/i)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+  })
 
   it('replaces the previous result when the same expression is submitted again', async () => {
     let calls = 0

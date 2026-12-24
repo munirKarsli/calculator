@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -418,6 +419,49 @@ func TestPingAuthHeaderCasing(t *testing.T) {
 				t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
 			}
 			wantJSONBody(t, rec, `{"message":"pong"}`)
+		})
+	}
+}
+
+// TestPingDuplicateAPIKeyHeaders verifies duplicate X-API-Key handling at the
+// HTTP layer: net/http's Header.Get returns the first value, so later duplicate
+// headers are ignored. A wrong first header cannot be rescued by a later valid
+// one, and a valid first header is accepted despite a later wrong one.
+func TestPingDuplicateAPIKeyHeaders(t *testing.T) {
+	env := newTestEnv(t, 10, time.Minute)
+
+	tests := []struct {
+		name       string
+		values     []string
+		wantStatus int
+	}{
+		{name: "wrong then valid", values: []string{"wrong-key", testAPIKey}, wantStatus: http.StatusUnauthorized},
+		{name: "valid then wrong", values: []string{testAPIKey, "wrong-key"}, wantStatus: http.StatusOK},
+		{name: "duplicate valid", values: []string{testAPIKey, testAPIKey}, wantStatus: http.StatusOK},
+		{name: "empty then valid", values: []string{"", testAPIKey}, wantStatus: http.StatusUnauthorized},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil)
+			req.RemoteAddr = defaultRemoteAddr
+			for _, value := range tt.values {
+				req.Header.Add("X-API-Key", value)
+			}
+			rec := httptest.NewRecorder()
+			env.handler.ServeHTTP(rec, req)
+
+			if tt.wantStatus == http.StatusOK {
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+				}
+				wantJSONBody(t, rec, `{"message":"pong"}`)
+				return
+			}
+			decodeError(t, rec, http.StatusUnauthorized, "unauthorized", "Missing or invalid API key")
+			if got := rec.Header().Get(ratelimit.LimitHeader); got != "" {
+				t.Errorf("%s = %q on 401, want empty", ratelimit.LimitHeader, got)
+			}
 		})
 	}
 }

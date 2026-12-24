@@ -285,7 +285,12 @@ function readRetryAfter(header: string | null): number | undefined {
   const seconds = Number(header)
   if (Number.isFinite(seconds)) {
     const rounded = Math.ceil(seconds)
-    return rounded > 0 ? rounded : undefined
+    // The UI hint must be a positive safe integer it can display faithfully:
+    // fractional delay-seconds round up, while non-finite/overflowing values
+    // and values beyond Number.MAX_SAFE_INTEGER (which cannot be represented
+    // exactly and would render as imprecise/exponential seconds) are treated
+    // as unusable so the caller falls back to the generic "wait a moment" hint.
+    return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined
   }
   const retryAt = Date.parse(header)
   if (Number.isNaN(retryAt)) {
