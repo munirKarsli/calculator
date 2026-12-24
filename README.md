@@ -69,7 +69,7 @@ All milestones are implemented and reviewed:
 | Frontend tests | Vitest 5, React Testing Library, jest-dom, jsdom | `fetch` mocked; no real network; deterministic random-free tests; shuffled-run verified. |
 | Backend tests | Go standard `testing` package (`httptest`, `testing.F` fuzz) | No external test libraries; fake clocks and ephemeral loopback listeners. |
 | Containers | Docker, Docker Compose v2, nginx 1.27 Alpine | Multi-stage builds; `golang:1.24-alpine`, `node:24-alpine`, `nginx:1.27-alpine`, `alpine:3.21`; backend runs as non-root uid 10001. |
-| Tooling | Make, npm, OpenSSL | `make install/dev/test/race/shuffle/typecheck/build`; `openssl rand -hex 24` for key generation. |
+| Tooling | Make, npm, OpenSSL | `make install`, `make dev-backend`, `make dev-frontend`, `make test`, `make test-backend-race`, `make test-backend-shuffle`, `make typecheck`, `make build`; `openssl rand -hex 24` for key generation. |
 
 **Dependencies are intentionally minimal:** runtime dependencies are only `react` and `react-dom`; Go depends only on `chi`. Dev tooling is limited to Vite/Vitest, React Testing Library (and its required `@testing-library/dom` peer), jest-dom, jsdom, Tailwind, TypeScript, and React types. `@types/node` was removed after confirming the frontend config/source needs no Node globals (Vite/Vitest list it only as an optional peer). No coverage provider, ESLint stack, or test-only production seams were added.
 
@@ -342,10 +342,10 @@ The repository includes a complete two-service Compose stack:
 | --- | --- |
 | `backend/Dockerfile` | Multi-stage build: `golang:1.24-alpine` compiles a static binary; `alpine:3.21` runtime runs `/app/server` as non-root uid `10001`, with a `/healthz` health check. No `.env`/secret is copied. |
 | `frontend/Dockerfile` | Multi-stage build: `node:24-alpine` runs `npm ci` + `npm run build` with `VITE_API_BASE_URL` build arg; `nginx:1.27-alpine` serves the static bundle. No Node toolchain or secret in the final image. |
-| `frontend/nginx.conf` | SPA fallback (`try_files … /index.html`), `/healthz`, security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), gzip, long-lived caching for hashed assets, no-cache for `index.html`. |
+| `frontend/nginx.conf` | SPA fallback (`try_files … /index.html`), `/healthz`, security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), gzip with `Vary: Accept-Encoding`, long-lived caching for hashed assets, no-cache for `index.html`. |
 | `docker-compose.yml` | `backend` + `frontend` services, health checks, `depends_on: service_healthy`, runtime env injection, published ports, build arg for the API URL. |
 | `.env.example` (root) | Compose environment template: **empty** `CALCULATOR_API_KEY`, ports, `VITE_API_BASE_URL`, `CORS_ALLOWED_ORIGINS`, rate limits. |
-| `backend/.dockerignore`, `frontend/.dockerignore` | Keep `.env*` (except examples), `.git`, `node_modules`, `dist`, binaries, tests/coverage/logs out of build contexts. |
+| `backend/.dockerignore`, `frontend/.dockerignore` | Keep local secrets (`.env*` except examples), `.git`, `node_modules`, `dist`, binaries, coverage/logs out of Docker build contexts; runtime images contain only the compiled binary/static bundle (test sources are used only in build stages). |
 
 ### Quick start
 
@@ -482,7 +482,7 @@ RATE_LIMIT_INTERVAL=1m
 - Comparison is constant-time over SHA-256 digests (`subtle.ConstantTimeCompare`). Missing and invalid keys return the **identical** `401` envelope, so callers cannot distinguish "no key" from "wrong key". An empty configured key fails closed (all requests rejected).
 - If multiple `X-API-Key` headers are sent, only the first value is used; a later valid duplicate cannot rescue a wrong/empty first one. Keys are matched exactly (the configured key is trimmed at startup; request values are not normalized). Header-name lookup is case-insensitive as usual HTTP.
 - Authentication runs **before** rate limiting and body parsing: unauthenticated requests return `401`, carry no `X-RateLimit-*` headers, and consume no quota. Every protected request must carry a valid key, including cache hits, and `/api/v1/ping` shares the per-IP bucket with `/api/v1/calculate`.
-- Keys are never placed in URLs/query strings, responses, headers, CORS preflight, cookies, error messages, or logs. Request logs record only method, path, status, bytes, duration, request ID, and remote address.
+- Keys are never placed in URLs/query strings, response bodies or response headers, CORS preflight headers, cookies, error messages, or logs (clients send the key in the request's `X-API-Key` header). Request logs record only method, path, status, bytes, duration, request ID, and remote address.
 
 ### Frontend flow
 
@@ -492,7 +492,7 @@ RATE_LIMIT_INTERVAL=1m
 4. **Update API key** opens a prefilled dialog; a failed replacement keeps the old stored key; **Restore current key** refills/clears errors without closing or requesting; submitting verifies the key before closing.
 5. A calculation `401` clears the stored key, opens the dialog with an "API key rejected" error, preserves the typed expression, and does **not** auto-retry. Re-verifying allows resubmission.
 6. The dialog is intentionally non-dismissible (no Cancel/Escape/backdrop close) and traps focus with an inert background; only successful verification closes it.
-7. The key is sent explicitly on every protected request. It is never read from environment variables, never compiled into the bundle, never included in error messages, and never displayed in the page/DOM (only masked input while typing).
+7. The key is sent explicitly on every protected request. It is never read from environment variables, never compiled into the bundle, never included in error messages, and never rendered as visible text; while the dialog is open it is held in the masked password field, and after verification in `sessionStorage` (both readable via browser/devtools, as warned).
 
 ### Browser exposure and production deployment
 
@@ -988,7 +988,7 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 
 **Frontend** (Vitest + RTL, mocked API):
 
-- Expression input & keypad: free typing (decimals/parentheses/whitespace sent unchanged), all 23 keys (digits, `.`, `+ - * / ^ %`, `sqrt(`, `(`, `)`, Backspace, Clear, Calculate), caret insertion, selection-aware delete, clear, examples (all five), keyboard Enter/`=`, modified/IME handling, touch/mouse/coarse-pointer focus behavior, auto-grow/heights.
+- Expression input & keypad: free typing (decimals/parentheses/whitespace sent unchanged), all 23 keys (digits, `.`, `+ - * / ^ %`, `sqrt(`, `(`, `)`, Backspace, Clear, Calculate), caret insertion, selection-aware delete, clear, examples (all five), keyboard Enter/`=`, modified/IME handling, touch/mouse/coarse-pointer focus behavior.
 - Parentheses/operators/buttons: keypad-built nested parentheses `((2+3)*4)` → API; every operation button exercised; examples cover parentheses, division, sqrt, powers, mixed precedence.
 - API responses & states: loading/disabled/aria-busy/no duplicate submit, successful results rendered exactly as received (API-only proof: mocked `987.5` shown without local math; echo; `0`, negatives, precision, `1e308`, raw `-0` normalized for display), result replacement, editing clears stale state, abort/stale/unmount/key-change races, error clearing.
 - Auth/key lifecycle: auto-open with no key/no mount request; stored key → no dialog/no mount ping; password + reveal; empty/whitespace rejected locally; verification only on `200 {"message":"pong"}` (HTML/`{}`/wrong message/arrays/null/malformed/500/429/network fail keep dialog open, preserve old key); non-dismissible Escape/backdrop/focus trap/inert/scroll lock/focus return; update prefill, wrong replacement keeps old key, **Restore current key** semantics, unchanged verify closes; calculation `401` (including no-envelope status-only) clears key/reopens/preserves expression/no auto-retry; in-flight `401` during Update; late `pong` ignored; StrictMode single verify; new session re-prompts; `sessionStorage` only/no localStorage/cookies; storage failure matrix.
@@ -1037,7 +1037,7 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 - **Fuzz + race + shuffle:** engine and calculate-handler fuzz targets, `-race`, shuffled seeds, mixed concurrent HTTP workload, 110 frontend shuffled runs, and global test isolation.
 - **No coverage-only abstractions:** direct in-package tests for the unexpected-`500` helper; defensive/OS-process paths intentionally uncovered; no production seams added solely for coverage; no frontend coverage provider/ESLint stack; `@types/node` removed after clean-install verification; `make test` includes typecheck.
 - **Review verification vs committed tests:** browser/Docker/rate-limit probes were performed with temporary scripts and are documented as evidence; committed automation is Go tests/fuzz + Vitest/RTL. No CI pipeline is configured.
-- **Makefile/env examples:** `make install/dev/test/race/shuffle/typecheck/build`; env examples ship with empty key; root `.env.example` documents Compose defaults and coupling.
+- **Makefile/env examples:** `make install`, `make dev-backend`, `make dev-frontend`, `make test`, `make test-backend-race`, `make test-backend-shuffle`, `make typecheck`, `make build`; env examples ship with empty key; root `.env.example` documents Compose defaults and coupling.
 
 ### Assumptions
 
@@ -1093,7 +1093,7 @@ cd backend && go test -count=1 -coverprofile=cover.out ./... && go tool cover -f
 ## Security notes
 
 - **API key handling.** `CALCULATOR_API_KEY` is read at startup only; no default and no hardcoded key in source, Dockerfiles, Compose, or frontend bundle. Clients send it in `X-API-Key`; comparison is constant-time over SHA-256 digests; missing/invalid keys return the same `401`; key values are never logged (request logs record only method, path, status, bytes, duration, request ID, remote address). Keep env files out of version control and use a long random key anywhere the server is reachable.
-- **The frontend API key is browser-visible; no key is bundled.** The frontend never reads the key from env/build config; the user enters it in the dialog; it is verified with `/api/v1/ping` and kept in `sessionStorage` for the tab session, then sent as `X-API-Key` only to `ping`/`calculate`. Anyone with browser/devtools/script access can read it; it is not a protected secret or production-grade auth. The expected key never appears in public responses, headers, CORS preflight, or logs, and no public endpoint exposes it. **A production deployment should not ship a shared key to browser users: use a server-side proxy/backend-for-frontend or another secure credential-management approach** (server-held credential, user sessions/OAuth/per-user tokens), with TLS and edge protections; the current shared-key flow is for demo/evaluation.
+- **The frontend API key is browser-visible; no key is bundled.** The frontend never reads the key from env/build config; the user enters it in the dialog; it is verified with `/api/v1/ping` and kept in `sessionStorage` for the tab session, then sent as `X-API-Key` only to `ping`/`calculate`. Anyone with browser/devtools/script access can read it; it is not a protected secret or production-grade auth. The expected key never appears in public response bodies or response headers, CORS preflight headers, or logs, and no public endpoint exposes it. **A production deployment should not ship a shared key to browser users: use a server-side proxy/backend-for-frontend or another secure credential-management approach** (server-held credential, user sessions/OAuth/per-user tokens), with TLS and edge protections; the current shared-key flow is for demo/evaluation.
 - **Docker secrets.** `.env` files are git-ignored and excluded from build contexts (`.dockerignore`); the backend receives `CALCULATOR_API_KEY` at runtime only; the frontend build arg is only the public API URL; images, image config, bundle, and logs contain no key. The backend runs as non-root uid `10001`; nginx serves static files only. Avoid baking secrets into images or Compose defaults; use a secret manager/orchestrator secrets for real deployments.
 - **Frontend validation is usability, not security.** The browser checks syntax only and never evaluates; the Go API validates/authenticates every request independently (malformed JSON, invalid syntax, invalid keys, oversized bodies, malicious direct requests are all rejected regardless of UI). Never rely on client-side validation for access control/correctness.
 - **Expression evaluation is not code execution.** Parsed by a small recursive-descent parser and evaluated over a float64 AST; no `eval`, shell, template expansion, or reflection. Request bodies are capped at 16 KiB and must be a single JSON object with a string `expression`; unknown fields/trailing data rejected.
