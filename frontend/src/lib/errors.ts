@@ -167,6 +167,24 @@ export function describeValidationIssue(
   }
 }
 
+/**
+ * Live (on-keystroke) syntax error: the same copy, title, position, and
+ * `inputInvalid` flag as `describeValidationIssue`, but without the UTF-16
+ * `selection` range. Moving/selecting the caret on every keystroke would fight
+ * the user while typing; the selection is applied only when they attempt to
+ * submit (Enter or the Calculate key), where the error is re-described with its
+ * selection range.
+ */
+export function describeLiveValidationIssue(
+  issue: ExpressionValidationIssue,
+  expression: string,
+): CalculationErrorInfo {
+  const described = describeValidationIssue(issue, expression)
+  const live = { ...described }
+  delete live.selection
+  return live
+}
+
 /** Local validation shown inside the API key dialog when the field is blank. */
 export function describeEmptyApiKey(): CalculationErrorInfo {
   return {

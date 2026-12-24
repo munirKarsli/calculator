@@ -35,7 +35,8 @@ export function CalculatorHelp() {
           How it works
         </h2>
         <p className="mt-1.5 text-[13px] leading-relaxed text-slate-400">
-          Syntax is checked in your browser, then your expression is sent to{' '}
+          Syntax is checked in your browser as you type — fix any highlighted error to enable
+          calculation, then your expression is sent to{' '}
           <code className="font-mono text-[11px] text-slate-300">POST /api/v1/calculate</code> and evaluated by the
           Go engine — no math runs in the browser.
         </p>

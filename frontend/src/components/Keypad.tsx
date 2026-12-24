@@ -8,6 +8,8 @@ export interface KeypadProps {
   onClear: () => void
   onCalculate: () => void
   isCalculating: boolean
+  /** True while the expression has a local syntax/empty error; Calculate stays disabled until it is fixed. */
+  isExpressionInvalid?: boolean
 }
 
 /**
@@ -25,6 +27,7 @@ export function Keypad({
   onClear,
   onCalculate,
   isCalculating,
+  isExpressionInvalid = false,
 }: KeypadProps) {
   return (
     <div role="group" aria-label="Calculator keypad" className="grid grid-cols-5 gap-2 sm:gap-2.5">
@@ -140,9 +143,15 @@ export function Keypad({
       <KeyButton
         variant="primary"
         ariaLabel="Calculate"
-        title="Calculate (Enter)"
+        title={
+          isExpressionInvalid
+            ? 'Fix the expression to calculate'
+            : isCalculating
+              ? 'Calculating…'
+              : 'Calculate (Enter)'
+        }
         onPress={onCalculate}
-        disabled={isCalculating}
+        disabled={isCalculating || isExpressionInvalid}
         className="col-span-2"
       >
         <span aria-hidden="true">=</span>

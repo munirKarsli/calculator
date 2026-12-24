@@ -335,6 +335,10 @@ function getKeypad(): HTMLElement {
   return screen.getByRole('group', { name: 'Calculator keypad' })
 }
 
+function getCalculateButton(): HTMLElement {
+  return within(getKeypad()).getByRole('button', { name: 'Calculate' })
+}
+
 function pressKey(name: string | RegExp): void {
   fireEvent.click(within(getKeypad()).getByRole('button', { name }))
 }
@@ -423,7 +427,7 @@ async function waitForFocusAndScrollRestored(): Promise<void> {
 }
 
 /** Simulates one keystroke at the current selection (jsdom's change event does not). */
-function typeIntoInput(input: HTMLInputElement, text: string): void {
+function typeIntoInput(input: HTMLInputElement | HTMLTextAreaElement, text: string): void {
   const start = input.selectionStart ?? input.value.length
   const end = input.selectionEnd ?? input.value.length
   const next = input.value.slice(0, start) + text + input.value.slice(end)
@@ -764,7 +768,7 @@ describe('calculator page', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('clears a previous result or error as soon as the expression is edited', async () => {
+  it('clears stale results/backend errors on valid edits and shows live local errors on invalid edits', async () => {
     mockBackend({
       calculate: (expression) =>
         expression === '1 / 0'
@@ -786,13 +790,24 @@ describe('calculator page', () => {
     pressEnter()
     expect(await screen.findByRole('alert')).toBeInTheDocument()
 
-    typeExpression('1 / 0!')
+    // Editing to a valid expression clears the backend error and returns to idle.
+    typeExpression('2 + 2')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
     const input = getExpressionInput()
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
     expect(input.closest('[data-invalid]')).toBeNull()
+    expect(getCalculateButton()).toBeEnabled()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // Editing to a syntactically invalid expression shows the live local error
+    // immediately and never calls the API, replacing the previous backend error.
+    typeExpression('2 + * 3')
+    const liveAlert = await screen.findByRole('alert')
+    expect(within(liveAlert).getByText('Invalid expression')).toBeInTheDocument()
+    expect(within(liveAlert).getByText("Unexpected token '*' at position 5")).toBeInTheDocument()
+    expect(getCalculateButton()).toBeDisabled()
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
@@ -1059,11 +1074,18 @@ describe('calculation errors from the backend', () => {
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
     expect(document.activeElement).toBe(input)
     expect(fetchMock).not.toHaveBeenCalled()
+    expect(getCalculateButton()).toBeDisabled()
 
+    // Whitespace is validated live as soon as anything is typed; the friendly
+    // empty prompt remains and Enter applies the end-of-field selection.
     typeExpression('   ')
-    expect(input).not.toHaveAttribute('aria-invalid')
-    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
-    expect(input.closest('[data-invalid]')).toBeNull()
+    const liveAlert = await screen.findByRole('alert')
+    expect(within(liveAlert).getByText('Enter an expression')).toBeInTheDocument()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+    expect(input.closest('[data-invalid]')).toHaveAttribute('data-invalid', 'true')
+    expect(getCalculateButton()).toBeDisabled()
+    expect(fetchMock).not.toHaveBeenCalled()
     pressEnter()
     const secondAlert = await screen.findByRole('alert')
     expect(within(secondAlert).getByText('Enter an expression')).toBeInTheDocument()
@@ -1202,6 +1224,216 @@ describe('frontend syntax validation', () => {
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input.closest('[data-invalid]')).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('live validation as you type', () => {
+  it('flags invalid input immediately without submitting, keeps the caret steady, and disables Calculate until fixed', async () => {
+    mockBackend()
+    render(<App />)
+
+    const input = getExpressionInput()
+    const calculate = getCalculateButton()
+    const region = getResultRegion()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calculate).toBeEnabled()
+
+    typeExpression('2 +')
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Invalid expression')).toBeInTheDocument()
+    expect(within(alert).getByText('Unexpected end of expression at position 4')).toBeInTheDocument()
+    expect(alert).toHaveTextContent(/parentheses, operators, and function calls/i)
+    expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+    expect(within(alert).queryByRole('list', { name: 'Error details' })).not.toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
+    expect(input.closest('[data-invalid]')).toHaveAttribute('data-invalid', 'true')
+    expect(calculate).toBeDisabled()
+    expect(calculate).toHaveAttribute('title', 'Fix the expression to calculate')
+    // Live validation never focuses away or selects a range while typing.
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(input.selectionEnd)
+    expect(within(region).queryByText('16')).not.toBeInTheDocument()
+
+    typeExpression('2 + * 3')
+    const updated = await screen.findByRole('alert')
+    expect(within(updated).getByText("Unexpected token '*' at position 5")).toBeInTheDocument()
+    expect(within(updated).queryByText('Unexpected end of expression at position 4')).not.toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(calculate).toBeDisabled()
+    expect(input.selectionStart).toBe(input.selectionEnd)
+
+    typeExpression('2 + 3')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
+    expect(input.closest('[data-invalid]')).toBeNull()
+    expect(calculate).toBeEnabled()
+    expect(calculate).toHaveAttribute('title', 'Calculate (Enter)')
+    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    fireEvent.click(calculate)
+    expect(await within(region).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(lastRequestBody()).toEqual({ expression: '2 + 3' })
+  })
+
+  it('validates keypad input after every key and enables Calculate once the expression is complete', async () => {
+    mockBackend()
+    render(<App />)
+
+    const input = getExpressionInput()
+    const calculate = getCalculateButton()
+    const region = getResultRegion()
+
+    pressKey('2')
+    expect(input).toHaveValue('2')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calculate).toBeEnabled()
+
+    pressKey('Add')
+    expect(input).toHaveValue('2+')
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Invalid expression')).toBeInTheDocument()
+    expect(within(alert).getByText('Unexpected end of expression at position 3')).toBeInTheDocument()
+    expect(calculate).toBeDisabled()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Backspace fixes the incomplete expression live.
+    pressKey('Backspace')
+    expect(input).toHaveValue('2')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calculate).toBeEnabled()
+
+    pressKey('Add')
+    pressKey('3')
+    expect(input).toHaveValue('2+3')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calculate).toBeEnabled()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    fireEvent.click(calculate)
+    expect(await within(region).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(lastRequestBody()).toEqual({ expression: '2+3' })
+  })
+
+  it('never submits a live-invalid expression on Enter and selects the offending rune so typing can replace it', async () => {
+    mockBackend()
+    render(<App />)
+
+    const input = typeExpression('2 + * 3')
+    const calculate = getCalculateButton()
+    const region = getResultRegion()
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    // Live error: no range selected yet.
+    expect(input.selectionStart).toBe(input.selectionEnd)
+    expect(calculate).toBeDisabled()
+
+    // Enter attempts validation: no API call, selection moves to the offending '*'.
+    pressEnter()
+    expect(input.selectionStart).toBe(4)
+    expect(input.selectionEnd).toBe(5)
+    expect(document.activeElement).toBe(input)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(calculate).toBeDisabled()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    // Deleting the selected offending rune fixes the expression live.
+    pressKey('Backspace')
+    expect(input).toHaveValue('2 +  3')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calculate).toBeEnabled()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    pressEnter()
+    expect(await within(region).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(lastRequestBody()).toEqual({ expression: '2 +  3' })
+  })
+
+  it('clears a live error when the expression is erased with Backspace or Clear and does not flag an empty field', async () => {
+    mockBackend()
+    render(<App />)
+
+    const input = getExpressionInput()
+    const calculate = getCalculateButton()
+    const region = getResultRegion()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calculate).toBeEnabled()
+
+    pressKey('Open parenthesis')
+    expect(input).toHaveValue('(')
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Unexpected end of expression at position 2')).toBeInTheDocument()
+    expect(calculate).toBeDisabled()
+
+    pressKey('Backspace')
+    expect(input).toHaveValue('')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input.closest('[data-invalid]')).toBeNull()
+    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(calculate).toBeEnabled()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    typeExpression('(')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(calculate).toBeDisabled()
+    pressKey('Clear')
+    expect(input).toHaveValue('')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(calculate).toBeEnabled()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the live error and disabled Calculate state across an API key update', async () => {
+    mockBackend()
+    render(<App />)
+
+    typeExpression('2 +')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(getCalculateButton()).toBeDisabled()
+
+    fireEvent.click(getHeaderUpdateButton())
+    typeApiKey(NEW_KEY)
+    submitKeyForm()
+    await waitForDialogClosed()
+
+    await waitFor(() => {
+      expect(getExpressionInput()).toHaveValue('2 +')
+      expect(screen.getByRole('alert')).toHaveTextContent('Invalid expression')
+      expect(getCalculateButton()).toBeDisabled()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getUrl(getFetchCall(0)[0])).toBe(PING_URL)
+  })
+
+  it('leaves Calculate enabled for a backend semantic error so the user can retry', async () => {
+    mockBackend({
+      calculate: () => errorResponse(400, 'division_by_zero', 'Division by zero at position 3'),
+    })
+    render(<App />)
+
+    typeExpression('1 / 0')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    const calculate = getCalculateButton()
+    expect(calculate).toBeEnabled()
+
+    fireEvent.click(calculate)
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Division by zero')).toBeInTheDocument()
+    expect(within(alert).getByText('HTTP 400')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    // Backend errors carry a code/status, so they do not disable retry.
+    expect(calculate).toBeEnabled()
+
+    pressEnter()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
   })
 })
 

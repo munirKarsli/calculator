@@ -5,6 +5,7 @@ import {
   describeCalculationError,
   describeEmptyApiKey,
   describeEmptyExpression,
+  describeLiveValidationIssue,
   describeValidationIssue,
 } from './errors'
 import { validateExpressionSyntax } from './expressionValidator'
@@ -508,6 +509,62 @@ describe('describeValidationIssue', () => {
     expect(info.position).toBe(6)
     expect(info.message).toBe('Unexpected end of expression at position 6')
     expect(info.selection).toEqual({ start: 5, end: 5 })
+  })
+})
+
+describe('describeLiveValidationIssue', () => {
+  it('keeps the live error copy/position but drops the selection so typing never moves the caret', () => {
+    const expression = '2 + * 3'
+    const issue = validateExpressionSyntax(expression)
+    expect(issue).not.toBeNull()
+    if (!issue) return
+
+    const submitted = describeValidationIssue(issue, expression)
+    const live = describeLiveValidationIssue(issue, expression)
+
+    expect(submitted.selection).toEqual({ start: 4, end: 5 })
+    expect(live).not.toHaveProperty('selection')
+    expect(live).toMatchObject({
+      tone: submitted.tone,
+      title: 'Invalid expression',
+      message: "Unexpected token '*' at position 5",
+      hint: submitted.hint,
+      inputInvalid: true,
+      position: 5,
+    })
+    expect(live.code).toBeUndefined()
+    expect(live.status).toBeUndefined()
+  })
+
+  it('keeps the friendly empty prompt without a selection and does not mutate the submit error', () => {
+    const expression = '   '
+    const issue = validateExpressionSyntax(expression)
+    expect(issue).not.toBeNull()
+    if (!issue) return
+
+    const submitted = describeValidationIssue(issue, expression)
+    const live = describeLiveValidationIssue(issue, expression)
+
+    expect(live).toMatchObject({
+      tone: 'info',
+      title: 'Enter an expression',
+      inputInvalid: true,
+      position: 0,
+    })
+    expect(live).not.toHaveProperty('selection')
+    expect(submitted.selection).toEqual({ start: 3, end: 3 })
+  })
+
+  it('maps literal overflow live without selection', () => {
+    const expression = '9'.repeat(309)
+    const issue = validateExpressionSyntax(expression)
+    expect(issue).not.toBeNull()
+    if (!issue) return
+
+    const live = describeLiveValidationIssue(issue, expression)
+    expect(live).toMatchObject({ title: 'Number too large', inputInvalid: true, position: 1 })
+    expect(live.message).toMatch(/out of range for float64/i)
+    expect(live).not.toHaveProperty('selection')
   })
 })
 

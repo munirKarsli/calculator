@@ -36,12 +36,22 @@ export interface CalculatorProps {
 export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
   const [expression, setExpression] = useState('')
   const [isCoarsePointer] = useState(prefersCoarsePointer)
-  const { status, result, error, isCalculating, calculate, reset } = useCalculation({
+  const {
+    status,
+    result,
+    error,
+    isCalculating,
+    isLocallyInvalid,
+    validateExpression,
+    calculate,
+  } = useCalculation({
     apiKey,
     onUnauthorized: onKeyRejected,
   })
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const pendingCaretRef = useRef<number | null>(null)
+  const expressionRef = useRef(expression)
+  expressionRef.current = expression
 
   // Only expression-level failures mark the field itself as invalid (local
   // syntax/overflow errors and backend expression errors); auth, rate-limit,
@@ -50,6 +60,14 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
   const hasError = status === 'error' && error !== null
   const expressionInvalid = status === 'error' && error?.inputInvalid === true
   const validationSelection = status === 'error' && error ? (error.selection ?? null) : null
+
+  // A key change resets transient calculation state inside useCalculation
+  // (before this effect runs). Re-apply live validation so an invalid
+  // expression keeps its error and disabled Calculate state across a key
+  // update/rotation, while a valid/empty one stays idle.
+  useLayoutEffect(() => {
+    validateExpression(expressionRef.current)
+  }, [apiKey, validateExpression])
 
   // Restore the caret after a token is inserted or deleted. Runs after React
   // commits the new value so the browser does not move the caret to the end.
@@ -60,10 +78,11 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
     inputRef.current?.setSelectionRange(caret, caret)
   }, [expression])
 
-  // Local syntax errors carry a UTF-16 selection range (mapped from the Go
-  // rune position) so the offending rune — or the end of the field for EOF or
-  // empty submits — is highlighted. Backend, auth, rate-limit, and network
-  // errors carry no selection and never move the caret.
+  // Submit-time local syntax errors carry a UTF-16 selection range (mapped from
+  // the Go rune position) so the offending rune — or the end of the field for
+  // EOF or empty submits — is highlighted when the user presses Enter/Calculate.
+  // Live typing errors deliberately carry no selection, so the caret is never
+  // moved while typing; backend/auth/rate-limit/network errors also never move it.
   useLayoutEffect(() => {
     if (!validationSelection) return
     const input = inputRef.current
@@ -91,11 +110,12 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
     (value: string) => {
       pendingCaretRef.current = null
       setExpression(value)
-      // Editing makes any previous result or error stale; also aborts a
-      // request that is still in flight.
-      reset()
+      // Validate immediately on every edit: stale results/errors are cleared,
+      // in-flight requests are aborted, and invalid input shows its error and
+      // disables Calculate without waiting for Enter/Calculate.
+      validateExpression(value)
     },
-    [reset],
+    [validateExpression],
   )
 
   const handleInsert = useCallback(
@@ -108,9 +128,9 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
       maybeFocusInput()
       pendingCaretRef.current = start + token.length
       setExpression(next)
-      reset()
+      validateExpression(next)
     },
-    [expression, maybeFocusInput, reset],
+    [expression, maybeFocusInput, validateExpression],
   )
 
   const handleBackspace = useCallback(() => {
@@ -132,13 +152,13 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
     maybeFocusInput()
     pendingCaretRef.current = caret
     setExpression(next)
-    reset()
-  }, [expression, maybeFocusInput, reset])
+    validateExpression(next)
+  }, [expression, maybeFocusInput, validateExpression])
 
   const handleClear = useCallback(() => {
     pendingCaretRef.current = 0
     setExpression('')
-    reset()
+    validateExpression('')
     const input = inputRef.current
     if (!input) return
     if (!isCoarsePointer) {
@@ -147,7 +167,7 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
     if (expression === '') {
       input.setSelectionRange(0, 0)
     }
-  }, [expression, isCoarsePointer, reset])
+  }, [expression, isCoarsePointer, validateExpression])
 
   const handleSubmit = useCallback(() => {
     if (isCalculating) return
@@ -227,14 +247,16 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
                 onClear={handleClear}
                 onCalculate={handleSubmit}
                 isCalculating={isCalculating}
+                isExpressionInvalid={isLocallyInvalid}
               />
             </div>
 
             <p className="mt-4 flex items-start gap-2 text-[12px] leading-relaxed text-slate-400">
               <CheckCircleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-300" />
               <span>
-                Syntax is checked in your browser; the Go API does the math. Press <Kbd>Enter</Kbd> or <Kbd>=</Kbd>{' '}
-                to calculate; <span className="text-slate-300">Clear</span> resets everything.
+                Syntax is checked in your browser as you type — fix any highlighted error to enable
+                calculation. The Go API does the math. Press <Kbd>Enter</Kbd> or <Kbd>=</Kbd> to calculate;{' '}
+                <span className="text-slate-300">Clear</span> resets everything.
               </span>
             </p>
           </div>
