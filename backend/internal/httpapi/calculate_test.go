@@ -432,6 +432,115 @@ func TestCalculatePreservesLargeFloatApproximations(t *testing.T) {
 	}
 }
 
+// TestCalculateDecimalPrecisionContract defines the API-level decimal
+// precision contract. Terminating decimal arithmetic, terminating division,
+// perfect-square roots, and integer-valued roots/powers are asserted as exact
+// JSON number fragments. Repeating division, irrational roots, and non-integer
+// exponentiation are asserted within a defined relative tolerance of 1e-14 of a
+// high-precision/reference value (1e-14 absolute for a zero reference) and also
+// pinned to their normalized 15-significant-digit JSON strings.
+func TestCalculateDecimalPrecisionContract(t *testing.T) {
+	env := newTestEnv(t, 2000, time.Minute)
+
+	exact := []struct {
+		expression string
+		want       string
+	}{
+		// Decimal addition, subtraction, multiplication.
+		{"0.1+0.2", `"result":0.3`},
+		{"0.1+0.7", `"result":0.8`},
+		{"0.3+0.6", `"result":0.9`},
+		{"0.1+0.2+0.3", `"result":0.6`},
+		{"1.1+2.2", `"result":3.3`},
+		{"1.005+2.005", `"result":3.01`},
+		{"0.1-0.3", `"result":-0.2`},
+		{"1.0-0.9", `"result":0.1`},
+		{"0.1*0.2", `"result":0.02`},
+		{"1.1*1.1", `"result":1.21`},
+		{"0.1*0.2*0.3", `"result":0.006`},
+		// Terminating division.
+		{"1/8", `"result":0.125`},
+		{"7/2", `"result":3.5`},
+		{"1/100", `"result":0.01`},
+		{"6/4", `"result":1.5`},
+		{"3/8", `"result":0.375`},
+		{"1.25/0.5", `"result":2.5`},
+		// Exact roots and integer-valued powers.
+		{"sqrt(0.25)", `"result":0.5`},
+		{"sqrt(16)", `"result":4`},
+		{"4^0.5", `"result":2`},
+		{"9^0.5", `"result":3`},
+		{"sqrt(2)^2", `"result":2`},
+		{"2^3", `"result":8`},
+		{"2^-3", `"result":0.125`},
+		{"2^0", `"result":1`},
+		{"1.5^2", `"result":2.25`},
+		{"(-2)^3", `"result":-8`},
+	}
+	for _, tt := range exact {
+		t.Run("exact "+tt.expression, func(t *testing.T) {
+			rec := postCalculate(env, calculateBody(t, tt.expression), nil)
+			if got := decodeCalculateSuccess(t, rec).Expression; got != tt.expression {
+				t.Errorf("expression = %q, want echo %q", got, tt.expression)
+			}
+			if !strings.Contains(rec.Body.String(), tt.want) {
+				t.Errorf("body = %s, want exact decimal fragment %s", rec.Body.String(), tt.want)
+			}
+		})
+	}
+
+	approx := []struct {
+		expression string
+		reference  float64
+		want       string
+	}{
+		// Repeating division.
+		{"1/3", 1.0 / 3.0, `"result":0.333333333333333`},
+		{"2/3", 2.0 / 3.0, `"result":0.666666666666667`},
+		{"1/7", 1.0 / 7.0, `"result":0.142857142857143`},
+		{"10/3", 10.0 / 3.0, `"result":3.33333333333333`},
+		{"1/6", 1.0 / 6.0, `"result":0.166666666666667`},
+		{"22/7", 22.0 / 7.0, `"result":3.14285714285714`},
+		{"1/9", 1.0 / 9.0, `"result":0.111111111111111`},
+		// Irrational roots and non-integer exponents.
+		{"sqrt(2)", math.Sqrt(2), `"result":1.4142135623731`},
+		{"sqrt(3)", math.Sqrt(3), `"result":1.73205080756888`},
+		{"sqrt(5)", math.Sqrt(5), `"result":2.23606797749979`},
+		{"sqrt(10)", math.Sqrt(10), `"result":3.16227766016838`},
+		{"sqrt(0.5)", math.Sqrt(0.5), `"result":0.707106781186548`},
+		{"2^0.5", math.Sqrt(2), `"result":1.4142135623731`},
+		{"10^0.5", math.Sqrt(10), `"result":3.16227766016838`},
+		{"2^1.5", 2 * math.Sqrt(2), `"result":2.82842712474619`},
+		{"2^-0.5", math.Sqrt(0.5), `"result":0.707106781186547`},
+		{"3^2.5", 9 * math.Sqrt(3), `"result":15.5884572681199`},
+		{"2^0.1", 1.0717734625362931, `"result":1.07177346253629`},
+		{"10^0.1", 1.2589254117941673, `"result":1.25892541179417`},
+		{"2^(1/3)", 1.2599210498948732, `"result":1.25992104989487`},
+		{"2^100", math.Ldexp(1, 100), `"result":1.26765060022823e+30`},
+		{"10^308", 1e308, `"result":1e+308`},
+	}
+
+	for _, tt := range approx {
+		t.Run("approx "+tt.expression, func(t *testing.T) {
+			rec := postCalculate(env, calculateBody(t, tt.expression), nil)
+			got := decodeCalculateSuccess(t, rec)
+			if !strings.Contains(rec.Body.String(), tt.want) {
+				t.Errorf("body = %s, want normalized fragment %s", rec.Body.String(), tt.want)
+			}
+			allowed := 1e-14
+			kind := "absolute"
+			if tt.reference != 0 {
+				allowed = 1e-14 * math.Abs(tt.reference)
+				kind = "relative"
+			}
+			if diff := math.Abs(got.Result - tt.reference); math.IsNaN(diff) || diff > allowed {
+				t.Errorf("%s result = %.17g, reference %.17g: |diff| = %g exceeds defined %s tolerance %g",
+					tt.expression, got.Result, tt.reference, diff, kind, allowed)
+			}
+		})
+	}
+}
+
 func TestCalculateNormalizesNegativeZero(t *testing.T) {
 	env := newTestEnv(t, 100, time.Minute)
 

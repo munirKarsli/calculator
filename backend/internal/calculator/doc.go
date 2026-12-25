@@ -64,6 +64,18 @@
 // (0.1+0.2 → 0.30000000000000004 becomes 0.3), while exact integers below 1e21
 // are preserved digit for digit.
 //
+// The decimal precision contract distinguishes exact results from
+// approximations. Terminating decimal arithmetic, terminating division,
+// perfect-square roots, and integer-valued roots/powers are tested as exact
+// normalized decimal strings (0.1+0.2 = 0.3; 1/8 = 0.125; sqrt(0.25) = 0.5;
+// sqrt(2)^2 = 2). Repeating division, irrational roots, and non-integer
+// exponents are tested against high-precision big.Rat/big.Float references
+// within a defined relative tolerance of 1e-14 (1e-14 absolute for a zero
+// reference); rounding to 15 significant digits bounds the relative error by
+// about 5e-15. Equivalent forms can differ by one unit in the final normalized
+// digit (2^-0.5 = 0.707106781186547 while sqrt(0.5) = 0.707106781186548) and are
+// checked within that tolerance rather than for string equality.
+//
 // # Errors
 //
 // Malformed input and arithmetic failures are reported as *Error values with a
