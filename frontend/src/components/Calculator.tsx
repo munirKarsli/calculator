@@ -1,11 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useCalculation } from '../hooks/useCalculation'
-import { EXAMPLE_EXPRESSIONS } from '../lib/examples'
-import { CalculatorHelp } from './CalculatorHelp'
-import { ExampleExpressions } from './ExampleExpressions'
 import { ExpressionInput } from './ExpressionInput'
-import { CheckCircleIcon } from './Icons'
-import { Kbd } from './Kbd'
 import { Keypad } from './Keypad'
 import { CALCULATION_ERROR_ID, ResultDisplay } from './ResultDisplay'
 
@@ -26,11 +21,11 @@ export interface CalculatorProps {
 }
 
 /**
- * Expression calculator workspace.
+ * Expression calculator.
  *
  * Owns the expression text, caret-aware keypad insertion, and the calculation
  * lifecycle (via `useCalculation`). Every result and every arithmetic error
- * comes from the Go API — the only local expression processing is syntax
+ * comes from the Go API; the only local expression processing is syntax
  * validation (no evaluation) and slicing the text to insert/delete tokens.
  */
 export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
@@ -55,8 +50,8 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
 
   // Only expression-level failures mark the field itself as invalid (local
   // syntax/overflow errors and backend expression errors); auth, rate-limit,
-  // network and server errors still describe the field through the alert, but
-  // they are not the user's input's fault.
+  // network and server errors describe the field through the alert, but they
+  // are not the input's fault.
   const hasError = status === 'error' && error !== null
   const expressionInvalid = status === 'error' && error?.inputInvalid === true
   const validationSelection = status === 'error' && error ? (error.selection ?? null) : null
@@ -175,83 +170,41 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
     calculate(expression)
   }, [calculate, expression, isCalculating])
 
-  const handleExample = useCallback(
-    (example: string) => {
-      pendingCaretRef.current = example.length
-      setExpression(example)
-      if (!isCoarsePointer) {
-        inputRef.current?.focus()
-      }
-      calculate(example)
-    },
-    [calculate, isCoarsePointer],
-  )
-
   return (
-    <div className="grid gap-8 pb-2 lg:grid-cols-[minmax(0,1.18fr)_minmax(0,0.82fr)] lg:items-start lg:gap-10 xl:gap-14">
-      <section aria-labelledby="calculator-heading" className="min-w-0">
-        <h2 id="calculator-heading" className="sr-only">
-          Calculator
-        </h2>
+    <section aria-label="Calculation" className="calculator-body">
+      <div
+        data-invalid={expressionInvalid || undefined}
+        className="calculator-display"
+      >
+        <ExpressionInput
+          id="expression-input"
+          value={expression}
+          onChange={handleExpressionChange}
+          onSubmit={handleSubmit}
+          inputRef={inputRef}
+          autoFocus={!isCoarsePointer}
+          hasError={hasError}
+          invalid={expressionInvalid}
+          errorAlertId={hasError ? CALCULATION_ERROR_ID : undefined}
+        />
+        <ResultDisplay
+          status={status}
+          result={result}
+          error={error}
+          isCalculating={isCalculating}
+        />
+      </div>
 
-        <div className="sheet-shadow relative overflow-hidden rounded-[4px] border border-ink/85 border-l-4 border-l-accent bg-paper-light">
-          <div className="p-4 sm:p-6">
-            {/* Display: expression field + result */}
-            <div
-              data-invalid={expressionInvalid || undefined}
-              className={`rounded-[2px] border bg-paper p-2.5 transition-colors sm:p-5 ${
-                expressionInvalid ? 'border-danger/70' : 'border-ink/25 focus-within:border-ink/60'
-              }`}
-            >
-              <ExpressionInput
-                id="expression-input"
-                value={expression}
-                onChange={handleExpressionChange}
-                onSubmit={handleSubmit}
-                inputRef={inputRef}
-                autoFocus={!isCoarsePointer}
-                hasError={hasError}
-                invalid={expressionInvalid}
-                errorAlertId={hasError ? CALCULATION_ERROR_ID : undefined}
-              />
-              <div className="mt-2.5 border-t-2 border-ink pt-2.5 sm:mt-4 sm:pt-4">
-                <ResultDisplay
-                  status={status}
-                  result={result}
-                  error={error}
-                  isCalculating={isCalculating}
-                />
-              </div>
-            </div>
+      <hr className="display-divider" aria-hidden="true" />
 
-            {/* Keypad */}
-            <div className="mt-3 sm:mt-5">
-              <Keypad
-                onInsert={handleInsert}
-                onBackspace={handleBackspace}
-                onClear={handleClear}
-                onCalculate={handleSubmit}
-                isCalculating={isCalculating}
-                isExpressionInvalid={isLocallyInvalid}
-              />
-            </div>
-
-            <p className="mt-3.5 flex items-start gap-2 font-sans text-[12px] leading-relaxed text-ink-soft sm:mt-4">
-              <CheckCircleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
-              <span>
-                Syntax is checked as you type. Fix errors to enable Calculate; the Go API does the math. Press{' '}
-                <Kbd>Enter</Kbd> or <Kbd>=</Kbd>; <span className="font-medium text-ink">Clear</span> resets the
-                field.
-              </span>
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <aside aria-label="Examples and help" className="flex min-w-0 flex-col gap-8">
-        <ExampleExpressions examples={EXAMPLE_EXPRESSIONS} onSelect={handleExample} />
-        <CalculatorHelp />
-      </aside>
-    </div>
+      <Keypad
+        onInsert={handleInsert}
+        onBackspace={handleBackspace}
+        onClear={handleClear}
+        onCalculate={handleSubmit}
+        isCalculating={isCalculating}
+        isExpressionInvalid={isLocallyInvalid}
+      />
+    </section>
   )
 }

@@ -16,13 +16,13 @@ export interface ExpressionInputProps {
   errorAlertId?: string | undefined
 }
 
-const MIN_HEIGHT = 64
-const MAX_HEIGHT = 200
+const MIN_HEIGHT = 44
+const MAX_HEIGHT = 100
 
 /**
- * Auto-growing expression field. Typing is completely free-form; Enter and the
- * `=` key submit instead of inserting a newline, and the keypad inserts tokens
- * at the caret.
+ * Right-aligned expression display that is also the editable field. Typing is
+ * free-form; Enter and `=` submit instead of inserting a newline, and the
+ * keypad inserts tokens at the caret. Grows up to three lines, then scrolls.
  */
 export function ExpressionInput({
   id,
@@ -55,36 +55,31 @@ export function ExpressionInput({
 
   return (
     <div>
-      <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={id} className="font-mono text-[11px] font-medium text-ink-soft">
-          Expression
-        </label>
-        <span className="hidden font-mono text-[10px] text-ink-faint sm:inline">
-          Free typing · Enter or = to calculate
-        </span>
-      </div>
+      <label htmlFor={id} className="sr-only">
+        Expression
+      </label>
       <textarea
         id={id}
         ref={inputRef}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={handleKeyDown}
-        rows={2}
+        rows={1}
         autoFocus={autoFocus}
         spellCheck={false}
         autoComplete="off"
         autoCapitalize="off"
         autoCorrect="off"
         enterKeyHint="go"
-        placeholder="e.g. (5 + 3) * 2"
+        placeholder="Type an expression"
         aria-invalid={invalid || undefined}
         aria-describedby={hasError && errorAlertId ? `${id}-hint ${errorAlertId}` : `${id}-hint`}
-        className="mt-2 block min-h-16 w-full resize-none overflow-y-auto bg-transparent font-mono text-[1.5rem] leading-[1.35] tracking-[-0.01em] text-ink caret-accent placeholder:text-ink-faint sm:text-[1.85rem]"
+        className="expression-input"
       />
       <p id={`${id}-hint`} className="sr-only">
-        Type any expression using numbers, parentheses, decimals, spaces, and the operators plus, minus, times,
-        divide, power, percent, and sqrt. Press Enter or equals to calculate. The keypad inserts tokens at the
-        cursor.
+        Type a calculation with numbers, parentheses, decimals, and the operators plus, minus, times,
+        divide, power, percent, and sqrt. Press Enter or equals to calculate. The keypad inserts tokens
+        at the cursor.
       </p>
     </div>
   )

@@ -10,6 +10,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
+  delete document.documentElement.dataset.theme
   try {
     sessionStorage.clear()
     localStorage.clear()

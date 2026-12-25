@@ -471,31 +471,7 @@
 <a name='L393'></a><a href='#L393'>393</a>
 <a name='L394'></a><a href='#L394'>394</a>
 <a name='L395'></a><a href='#L395'>395</a>
-<a name='L396'></a><a href='#L396'>396</a>
-<a name='L397'></a><a href='#L397'>397</a>
-<a name='L398'></a><a href='#L398'>398</a>
-<a name='L399'></a><a href='#L399'>399</a>
-<a name='L400'></a><a href='#L400'>400</a>
-<a name='L401'></a><a href='#L401'>401</a>
-<a name='L402'></a><a href='#L402'>402</a>
-<a name='L403'></a><a href='#L403'>403</a>
-<a name='L404'></a><a href='#L404'>404</a>
-<a name='L405'></a><a href='#L405'>405</a>
-<a name='L406'></a><a href='#L406'>406</a>
-<a name='L407'></a><a href='#L407'>407</a>
-<a name='L408'></a><a href='#L408'>408</a>
-<a name='L409'></a><a href='#L409'>409</a>
-<a name='L410'></a><a href='#L410'>410</a>
-<a name='L411'></a><a href='#L411'>411</a>
-<a name='L412'></a><a href='#L412'>412</a>
-<a name='L413'></a><a href='#L413'>413</a>
-<a name='L414'></a><a href='#L414'>414</a>
-<a name='L415'></a><a href='#L415'>415</a>
-<a name='L416'></a><a href='#L416'>416</a>
-<a name='L417'></a><a href='#L417'>417</a>
-<a name='L418'></a><a href='#L418'>418</a>
-<a name='L419'></a><a href='#L419'>419</a>
-<a name='L420'></a><a href='#L420'>420</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
+<a name='L396'></a><a href='#L396'>396</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -786,12 +762,6 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-yes">42x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -841,25 +811,7 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-yes">2x</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -1195,14 +1147,8 @@ export function ApiKeyModal({
   const describedBy = error ? `${HINT_ID} ${API_KEY_MODAL_ERROR_ID}` : HINT_ID
 &nbsp;
   return (
-    &lt;div
-      className="fixed inset-0 z-50 overflow-y-auto bg-ink/60"
-      onClick={handleBackdropClick}
-    &gt;
-      &lt;div
-        className="flex min-h-dvh items-center justify-center p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-6"
-        onClick={handleBackdropClick}
-      &gt;
+    &lt;div className="modal-overlay" onClick={handleBackdropClick}&gt;
+      &lt;div className="modal-scrim" onClick={handleBackdropClick}&gt;
         &lt;div
           ref={dialogRef}
           role="dialog"
@@ -1212,44 +1158,36 @@ export function ApiKeyModal({
           aria-busy={isVerifying || undefined}
           onKeyDown={handleDialogKeyDown}
           onClick={(event) =&gt; event.stopPropagation()}
-          className="relative max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto rounded-[4px] border border-ink bg-paper-light p-5 shadow-[8px_8px_0_rgba(31,29,25,0.3)] sm:p-7"
+          className="api-key-dialog"
         &gt;
-          &lt;div className="flex items-start gap-3"&gt;
-            &lt;span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] border border-ink bg-accent text-paper-light"&gt;
-              &lt;KeyIcon className="h-5 w-5" /&gt;
-            &lt;/span&gt;
-            &lt;div className="min-w-0 flex-1"&gt;
-              &lt;h2
-                id={TITLE_ID}
-                className="font-serif text-[1.65rem] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-3xl"
-              &gt;
-                {isUpdate ? 'Update API key' : 'Enter your API key'}
-              &lt;/h2&gt;
-            &lt;/div&gt;
+          &lt;div className="dialog-header"&gt;
+            &lt;h2 id={TITLE_ID} className="dialog-title"&gt;
+              {isUpdate ? 'Update API key' : 'Enter your API key'}
+            &lt;/h2&gt;
             {isUpdate ? (
               &lt;button
                 type="button"
                 onClick={handleCancel}
                 aria-label="Close update dialog"
                 title="Close update dialog"
-                className="-mr-1 -mt-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] text-ink-soft transition-colors hover:bg-paper-dark hover:text-ink"
+                className="icon-control dialog-close"
               &gt;
-                &lt;CloseIcon className="h-4 w-4" /&gt;
+                &lt;CloseIcon /&gt;
               &lt;/button&gt;
             ) : null}
           &lt;/div&gt;
 &nbsp;
-          &lt;p id={DESCRIPTION_ID} className="mt-3.5 font-serif text-[14px] leading-relaxed text-ink-soft"&gt;
+          &lt;p id={DESCRIPTION_ID} className="dialog-description"&gt;
             {isUpdate
-              ? 'Verify a new key to replace the one stored for this browser session, or submit the current key to keep it. A key is only saved after the API accepts it; Cancel keeps the current key.'
-              : 'This calculator sends your key as X-API-Key on API requests. Enter the key that matches CALCULATOR_API_KEY in backend/.env; it is verified with GET /api/v1/ping.'}
+              ? 'Enter a new key to replace the one stored in this browser tab, or submit the current key to keep it. The current key stays active until a new key is verified.'
+              : 'Enter the API key for this calculator. It is checked once with the API before it is stored for this browser tab.'}
           &lt;/p&gt;
 &nbsp;
-          &lt;form onSubmit={handleSubmit} noValidate className="mt-5"&gt;
-            &lt;label htmlFor={INPUT_ID} className="block font-mono text-[11px] font-medium text-ink-soft"&gt;
+          &lt;form onSubmit={handleSubmit} noValidate className="dialog-form"&gt;
+            &lt;label htmlFor={INPUT_ID} className="field-label"&gt;
               API key
             &lt;/label&gt;
-            &lt;div className="relative mt-2"&gt;
+            &lt;div className="key-input-wrap"&gt;
               &lt;input
                 id={INPUT_ID}
                 ref={inputRef}
@@ -1264,7 +1202,7 @@ export function ApiKeyModal({
                 placeholder="Paste your API key"
                 aria-invalid={error?.inputInvalid || undefined}
                 aria-describedby={describedBy}
-                className="h-12 w-full rounded-[2px] border border-ink/50 bg-paper pl-4 pr-12 font-mono text-base text-ink transition-colors placeholder:text-ink-faint focus:border-accent aria-invalid:border-danger aria-invalid:ring-2 aria-invalid:ring-danger/20"
+                className="key-input"
               /&gt;
               &lt;button
                 type="button"
@@ -1273,31 +1211,25 @@ export function ApiKeyModal({
                 aria-pressed={showKey}
                 disabled={isVerifying}
                 title={showKey ? 'Hide API key' : 'Show API key'}
-                className="absolute right-0.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[2px] text-ink-soft transition-colors hover:bg-paper-dark hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                className="key-reveal"
               &gt;
-                {showKey ? &lt;EyeOffIcon className="h-4 w-4" /&gt; : &lt;EyeIcon className="h-4 w-4" /&gt;}
+                {showKey ? &lt;EyeOffIcon /&gt; : &lt;EyeIcon /&gt;}
               &lt;/button&gt;
             &lt;/div&gt;
 &nbsp;
-            &lt;p id={HINT_ID} className="mt-2.5 font-sans text-[12px] leading-relaxed text-ink-soft"&gt;
-              Verified with &lt;code className="font-mono text-[11px] text-ink"&gt;GET /api/v1/ping&lt;/code&gt;, then
-              saved to this browser&amp;apos;s &lt;code className="font-mono text-[11px] text-ink"&gt;sessionStorage&lt;/code&gt;{' '}
-              for this session only. It is never built into the app bundle. Anyone with access to this browser
-              can read it.
+            &lt;p id={HINT_ID} className="dialog-hint"&gt;
+              Verified with &lt;code&gt;GET /api/v1/ping&lt;/code&gt;, then stored in &lt;code&gt;sessionStorage&lt;/code&gt; for
+              this tab. Anyone with access to this browser can read it; use a demo key.
             &lt;/p&gt;
 &nbsp;
-            {error ? &lt;ErrorPanel id={API_KEY_MODAL_ERROR_ID} error={error} className="mt-3" /&gt; : null}
+            {error ? &lt;ErrorPanel id={API_KEY_MODAL_ERROR_ID} error={error} className="dialog-error" /&gt; : null}
 &nbsp;
             &lt;button
               type="submit"
               disabled={isVerifying}
-              className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-[2px] border border-ink bg-accent px-5 font-sans text-sm font-semibold text-paper-light transition-colors duration-150 hover:bg-accent-strong active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
+              className="pill-button pill-button--primary dialog-submit"
             &gt;
-              {isVerifying ? (
-                &lt;LoaderIcon className="h-4 w-4 motion-safe:animate-spin" /&gt;
-              ) : (
-                &lt;KeyIcon className="h-4 w-4" /&gt;
-              )}
+              {isVerifying ? &lt;LoaderIcon className="h-4 w-4 motion-safe:animate-spin" /&gt; : &lt;KeyIcon className="h-4 w-4" /&gt;}
               {isVerifying ? 'Verifying…' : 'Submit &amp; verify'}
             &lt;/button&gt;
 &nbsp;
@@ -1306,26 +1238,22 @@ export function ApiKeyModal({
                 type="button"
                 onClick={handleRestoreCurrentKey}
                 disabled={isVerifying}
-                className="mt-2 inline-flex h-11 w-full items-center justify-center rounded-[2px] border border-ink/40 bg-paper px-4 font-sans text-sm font-medium text-ink transition-colors hover:border-ink hover:bg-paper-dark disabled:cursor-not-allowed disabled:opacity-60"
+                className="pill-button pill-button--secondary"
               &gt;
                 Restore current key
               &lt;/button&gt;
             ) : null}
 &nbsp;
             {isUpdate ? (
-              &lt;button
-                type="button"
-                onClick={handleCancel}
-                className="mt-1.5 inline-flex h-11 w-full items-center justify-center rounded-[2px] px-4 font-sans text-sm font-medium text-ink-soft underline decoration-ink/30 underline-offset-4 transition-colors hover:text-ink hover:decoration-ink"
-              &gt;
+              &lt;button type="button" onClick={handleCancel} className="dialog-cancel"&gt;
                 Cancel
               &lt;/button&gt;
             ) : null}
           &lt;/form&gt;
 &nbsp;
-          &lt;p className="mt-4 text-center font-sans text-[11.5px] leading-relaxed text-ink-faint"&gt;
+          &lt;p className="dialog-note"&gt;
             {isUpdate
-              ? 'Changes are saved only after the API verifies the key. Cancel, Escape, or clicking outside closes this dialog and keeps the current key.'
+              ? 'Changes are saved only after the API verifies the key. Cancel keeps the current key.'
               : 'This dialog closes only after the API verifies the key.'}
           &lt;/p&gt;
         &lt;/div&gt;
@@ -1340,7 +1268,7 @@ export function ApiKeyModal({
             <div class='footer quiet pad2 space-top1 center small'>
                 Code coverage generated by
                 <a href="https://vitest.dev/" target="_blank" rel="noopener noreferrer">Vitest</a>
-                at 2026-12-25T06:31:32.148Z
+                at 2026-12-25T08:59:35.520Z
             </div>
         <script src="../../prettify.js"></script>
         <script src="../../sorter.js"></script>

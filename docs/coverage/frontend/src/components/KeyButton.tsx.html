@@ -44,7 +44,7 @@
             <div class='fl pad1y space-right2'>
                 <span class="strong">100% </span>
                 <span class="quiet">Branches</span>
-                <span class='fraction'>5/5</span>
+                <span class='fraction'>8/8</span>
             </div>
         
             
@@ -134,16 +134,9 @@
 <a name='L56'></a><a href='#L56'>56</a>
 <a name='L57'></a><a href='#L57'>57</a>
 <a name='L58'></a><a href='#L58'>58</a>
-<a name='L59'></a><a href='#L59'>59</a>
-<a name='L60'></a><a href='#L60'>60</a>
-<a name='L61'></a><a href='#L61'>61</a>
-<a name='L62'></a><a href='#L62'>62</a>
-<a name='L63'></a><a href='#L63'>63</a>
-<a name='L64'></a><a href='#L64'>64</a>
-<a name='L65'></a><a href='#L65'>65</a>
-<a name='L66'></a><a href='#L66'>66</a>
-<a name='L67'></a><a href='#L67'>67</a>
-<a name='L68'></a><a href='#L68'>68</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
+<a name='L59'></a><a href='#L59'>59</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -177,18 +170,7 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-yes">11247x</span>
+<span class="cline-any cline-yes">11523x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-yes">2x</span>
@@ -196,7 +178,7 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-yes">11247x</span>
+<span class="cline-any cline-yes">11523x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -212,7 +194,7 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span></td><td class="text"><pre class="prettyprint lang-js">import type { PointerEvent, ReactNode } from 'react'
 &nbsp;
-export type KeyButtonVariant = 'digit' | 'operator' | 'function' | 'utility' | 'clear' | 'primary'
+export type KeyButtonVariant = 'default' | 'accent' | 'destructive' | 'primary'
 &nbsp;
 export interface KeyButtonProps {
   /** Visible key label. Symbol keys should also pass a descriptive `ariaLabel`. */
@@ -221,36 +203,27 @@ export interface KeyButtonProps {
   ariaLabel: string
   onPress: () =&gt; void
   variant?: KeyButtonVariant
+  /** Compact labels (for example sqrt() use the 19px compact type size. */
+  compact?: boolean
   disabled?: boolean
   title?: string
   className?: string
 }
 &nbsp;
 const VARIANT_CLASSES: Record&lt;KeyButtonVariant, string&gt; = {
-  digit:
-    'border-ink/25 bg-key text-[17px] font-medium text-ink hover:border-ink/50 hover:bg-white active:bg-paper-dark',
-  operator:
-    'border-ink bg-ink text-[18px] font-medium text-paper-light hover:bg-[#2e2c27] active:bg-[#11100e]',
-  function:
-    'border-ink/25 bg-paper-dark/70 text-[15px] font-medium text-ink hover:border-ink/45 hover:bg-paper-dark active:bg-[#ddd4c3]',
-  utility:
-    'border-ink/25 bg-paper-light text-sm font-medium text-ink-soft hover:border-ink/45 hover:bg-paper-dark active:bg-[#ddd4c3]',
-  clear:
-    'border-accent/30 bg-accent-soft text-[13px] font-medium text-accent-ink hover:border-accent/60 hover:bg-[#ecd4cd] active:bg-[#e4c6bd]',
-  primary:
-    'border-ink bg-accent text-xl font-semibold text-paper-light hover:bg-accent-strong active:bg-[#842817]',
+  default: '',
+  accent: 'key--accent',
+  destructive: 'key--destructive',
+  primary: 'key--primary',
 }
 &nbsp;
-/**
- * Single calculator key. Clicking it keeps focus (and the caret) in the
- * expression field so tokens can be inserted at the cursor; keyboard users can
- * still tab to any key and activate it.
- */
+/** Single calculator key. Flat fill changes on hover/press; no scale or shadow. */
 export function KeyButton({
   children,
   ariaLabel,
   onPress,
-  variant = 'digit',
+  variant = 'default',
+  compact = false,
   disabled = false,
   title,
   className = '',
@@ -271,7 +244,7 @@ export function KeyButton({
       disabled={disabled}
       onPointerDown={handlePointerDown}
       onClick={onPress}
-      className={`inline-flex h-12 min-h-12 select-none items-center justify-center rounded-[3px] border font-mono leading-none transition-[background-color,border-color,color,transform] duration-100 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-45 sm:h-14 ${VARIANT_CLASSES[variant]} ${className}`}
+      className={`key ${VARIANT_CLASSES[variant]} ${compact ? 'key--compact' : ''} ${className}`.trim()}
     &gt;
       {children}
     &lt;/button&gt;
@@ -284,7 +257,7 @@ export function KeyButton({
             <div class='footer quiet pad2 space-top1 center small'>
                 Code coverage generated by
                 <a href="https://vitest.dev/" target="_blank" rel="noopener noreferrer">Vitest</a>
-                at 2026-12-25T06:31:32.148Z
+                at 2026-12-25T08:59:35.520Z
             </div>
         <script src="../../prettify.js"></script>
         <script src="../../sorter.js"></script>

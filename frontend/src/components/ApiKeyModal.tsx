@@ -279,14 +279,8 @@ export function ApiKeyModal({
   const describedBy = error ? `${HINT_ID} ${API_KEY_MODAL_ERROR_ID}` : HINT_ID
 
   return (
-    <div
-      className="fixed inset-0 z-50 overflow-y-auto bg-ink/60"
-      onClick={handleBackdropClick}
-    >
-      <div
-        className="flex min-h-dvh items-center justify-center p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-6"
-        onClick={handleBackdropClick}
-      >
+    <div className="modal-overlay" onClick={handleBackdropClick}>
+      <div className="modal-scrim" onClick={handleBackdropClick}>
         <div
           ref={dialogRef}
           role="dialog"
@@ -296,44 +290,36 @@ export function ApiKeyModal({
           aria-busy={isVerifying || undefined}
           onKeyDown={handleDialogKeyDown}
           onClick={(event) => event.stopPropagation()}
-          className="relative max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto rounded-[4px] border border-ink bg-paper-light p-5 shadow-[8px_8px_0_rgba(31,29,25,0.3)] sm:p-7"
+          className="api-key-dialog"
         >
-          <div className="flex items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] border border-ink bg-accent text-paper-light">
-              <KeyIcon className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h2
-                id={TITLE_ID}
-                className="font-serif text-[1.65rem] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-3xl"
-              >
-                {isUpdate ? 'Update API key' : 'Enter your API key'}
-              </h2>
-            </div>
+          <div className="dialog-header">
+            <h2 id={TITLE_ID} className="dialog-title">
+              {isUpdate ? 'Update API key' : 'Enter your API key'}
+            </h2>
             {isUpdate ? (
               <button
                 type="button"
                 onClick={handleCancel}
                 aria-label="Close update dialog"
                 title="Close update dialog"
-                className="-mr-1 -mt-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] text-ink-soft transition-colors hover:bg-paper-dark hover:text-ink"
+                className="icon-control dialog-close"
               >
-                <CloseIcon className="h-4 w-4" />
+                <CloseIcon />
               </button>
             ) : null}
           </div>
 
-          <p id={DESCRIPTION_ID} className="mt-3.5 font-serif text-[14px] leading-relaxed text-ink-soft">
+          <p id={DESCRIPTION_ID} className="dialog-description">
             {isUpdate
-              ? 'Verify a new key to replace the one stored for this browser session, or submit the current key to keep it. A key is only saved after the API accepts it; Cancel keeps the current key.'
-              : 'This calculator sends your key as X-API-Key on API requests. Enter the key that matches CALCULATOR_API_KEY in backend/.env; it is verified with GET /api/v1/ping.'}
+              ? 'Enter a new key to replace the one stored in this browser tab, or submit the current key to keep it. The current key stays active until a new key is verified.'
+              : 'Enter the API key for this calculator. It is checked once with the API before it is stored for this browser tab.'}
           </p>
 
-          <form onSubmit={handleSubmit} noValidate className="mt-5">
-            <label htmlFor={INPUT_ID} className="block font-mono text-[11px] font-medium text-ink-soft">
+          <form onSubmit={handleSubmit} noValidate className="dialog-form">
+            <label htmlFor={INPUT_ID} className="field-label">
               API key
             </label>
-            <div className="relative mt-2">
+            <div className="key-input-wrap">
               <input
                 id={INPUT_ID}
                 ref={inputRef}
@@ -348,7 +334,7 @@ export function ApiKeyModal({
                 placeholder="Paste your API key"
                 aria-invalid={error?.inputInvalid || undefined}
                 aria-describedby={describedBy}
-                className="h-12 w-full rounded-[2px] border border-ink/50 bg-paper pl-4 pr-12 font-mono text-base text-ink transition-colors placeholder:text-ink-faint focus:border-accent aria-invalid:border-danger aria-invalid:ring-2 aria-invalid:ring-danger/20"
+                className="key-input"
               />
               <button
                 type="button"
@@ -357,31 +343,25 @@ export function ApiKeyModal({
                 aria-pressed={showKey}
                 disabled={isVerifying}
                 title={showKey ? 'Hide API key' : 'Show API key'}
-                className="absolute right-0.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[2px] text-ink-soft transition-colors hover:bg-paper-dark hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                className="key-reveal"
               >
-                {showKey ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
+                {showKey ? <EyeOffIcon /> : <EyeIcon />}
               </button>
             </div>
 
-            <p id={HINT_ID} className="mt-2.5 font-sans text-[12px] leading-relaxed text-ink-soft">
-              Verified with <code className="font-mono text-[11px] text-ink">GET /api/v1/ping</code>, then
-              saved to this browser&apos;s <code className="font-mono text-[11px] text-ink">sessionStorage</code>{' '}
-              for this session only. It is never built into the app bundle. Anyone with access to this browser
-              can read it.
+            <p id={HINT_ID} className="dialog-hint">
+              Verified with <code>GET /api/v1/ping</code>, then stored in <code>sessionStorage</code> for
+              this tab. Anyone with access to this browser can read it; use a demo key.
             </p>
 
-            {error ? <ErrorPanel id={API_KEY_MODAL_ERROR_ID} error={error} className="mt-3" /> : null}
+            {error ? <ErrorPanel id={API_KEY_MODAL_ERROR_ID} error={error} className="dialog-error" /> : null}
 
             <button
               type="submit"
               disabled={isVerifying}
-              className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-[2px] border border-ink bg-accent px-5 font-sans text-sm font-semibold text-paper-light transition-colors duration-150 hover:bg-accent-strong active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
+              className="pill-button pill-button--primary dialog-submit"
             >
-              {isVerifying ? (
-                <LoaderIcon className="h-4 w-4 motion-safe:animate-spin" />
-              ) : (
-                <KeyIcon className="h-4 w-4" />
-              )}
+              {isVerifying ? <LoaderIcon className="h-4 w-4 motion-safe:animate-spin" /> : <KeyIcon className="h-4 w-4" />}
               {isVerifying ? 'Verifying…' : 'Submit & verify'}
             </button>
 
@@ -390,26 +370,22 @@ export function ApiKeyModal({
                 type="button"
                 onClick={handleRestoreCurrentKey}
                 disabled={isVerifying}
-                className="mt-2 inline-flex h-11 w-full items-center justify-center rounded-[2px] border border-ink/40 bg-paper px-4 font-sans text-sm font-medium text-ink transition-colors hover:border-ink hover:bg-paper-dark disabled:cursor-not-allowed disabled:opacity-60"
+                className="pill-button pill-button--secondary"
               >
                 Restore current key
               </button>
             ) : null}
 
             {isUpdate ? (
-              <button
-                type="button"
-                onClick={handleCancel}
-                className="mt-1.5 inline-flex h-11 w-full items-center justify-center rounded-[2px] px-4 font-sans text-sm font-medium text-ink-soft underline decoration-ink/30 underline-offset-4 transition-colors hover:text-ink hover:decoration-ink"
-              >
+              <button type="button" onClick={handleCancel} className="dialog-cancel">
                 Cancel
               </button>
             ) : null}
           </form>
 
-          <p className="mt-4 text-center font-sans text-[11.5px] leading-relaxed text-ink-faint">
+          <p className="dialog-note">
             {isUpdate
-              ? 'Changes are saved only after the API verifies the key. Cancel, Escape, or clicking outside closes this dialog and keeps the current key.'
+              ? 'Changes are saved only after the API verifies the key. Cancel keeps the current key.'
               : 'This dialog closes only after the API verifies the key.'}
           </p>
         </div>

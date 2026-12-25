@@ -24,27 +24,6 @@ function Svg({ children, ...props }: SvgProps) {
   )
 }
 
-/** Product mark: a division sign stamped in red pencil on an ink-ruled tile. */
-export function LogoMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 40 40" className={className} aria-hidden="true" focusable="false">
-      <rect x="1.5" y="1.5" width="37" height="37" rx="4" fill="#b53a24" stroke="#1f1d19" strokeWidth="2" />
-      <circle cx="20" cy="13.2" r="2.6" fill="#fbf8f1" />
-      <rect x="11" y="18.7" width="18" height="2.6" fill="#fbf8f1" />
-      <circle cx="20" cy="26.8" r="2.6" fill="#fbf8f1" />
-    </svg>
-  )
-}
-
-export function CheckCircleIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="12" cy="12" r="9" />
-      <path d="m8.5 12.4 2.4 2.4 4.6-5" />
-    </Svg>
-  )
-}
-
 export function AlertTriangleIcon(props: IconProps) {
   return (
     <Svg {...props}>
@@ -59,15 +38,6 @@ export function LoaderIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M21 12a9 9 0 1 1-6.22-8.56" />
-    </Svg>
-  )
-}
-
-export function ArrowRightIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M5 12h14" />
-      <path d="m12 5 7 7-7 7" />
     </Svg>
   )
 }
@@ -118,6 +88,30 @@ export function EyeOffIcon(props: IconProps) {
       <path d="M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 5.4-1.4" />
       <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
       <path d="m3 3 18 18" />
+    </Svg>
+  )
+}
+
+export function SunIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2" />
+      <path d="M12 20v2" />
+      <path d="m4.93 4.93 1.41 1.41" />
+      <path d="m17.66 17.66 1.41 1.41" />
+      <path d="M2 12h2" />
+      <path d="M20 12h2" />
+      <path d="m6.34 17.66-1.41 1.41" />
+      <path d="m19.07 4.93-1.41 1.41" />
+    </Svg>
+  )
+}
+
+export function MoonIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
     </Svg>
   )
 }

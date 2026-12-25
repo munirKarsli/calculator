@@ -5,12 +5,26 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta
       name="description"
-      content="Type a whole expression with parentheses, powers, roots, and percentages. The Go API evaluates it; the browser checks the syntax."
+      content="A calculator for whole expressions: parentheses, powers, roots, percentages, and decimals. Syntax is checked as you type; the Go API evaluates the expression."
     />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#f2ede2" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#9BE7A4" />
+    <script>
+      // Apply the stored/system theme before first paint. Kept in sync with useTheme.
+      ;(function () {
+        try {
+          var stored = localStorage.getItem('calculator.theme')
+          var dark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+          document.documentElement.dataset.theme =
+            stored === 'light' || stored === 'dark' ? stored : dark ? 'dark' : 'light'
+        } catch (error) {
+          document.documentElement.dataset.theme = 'light'
+        }
+      })()
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Calculator | Go expression engine</title>
+    <title>Calculator</title>
   </head>
   <body>
     <div id="root"></div>

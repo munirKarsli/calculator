@@ -3,20 +3,13 @@ import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@t
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { API_KEY_STORAGE_KEY } from './lib/apiKeyStorage'
+import { THEME_STORAGE_KEY } from './hooks/useTheme'
 
 const BASE_URL = 'http://localhost:8080'
 const API_KEY = 'test-calculator-key'
 const NEW_KEY = 'rotated-test-key'
 const CALCULATE_URL = `${BASE_URL}/api/v1/calculate`
 const PING_URL = `${BASE_URL}/api/v1/ping`
-
-const REQUIRED_EXAMPLES = [
-  '(5 + 3) * 2',
-  '10 / (2 + 3)',
-  'sqrt(25) + 5',
-  '2 ^ 3 + 10',
-  '(15 + 5) / 2',
-] as const
 
 const KEYPAD_BUTTON_NAMES = [
   '0',
@@ -355,10 +348,6 @@ function getResultRegion(): HTMLElement {
   return screen.getByRole('status')
 }
 
-function getExampleButton(expression: string): HTMLElement {
-  return screen.getByRole('button', { name: `Use example: ${expression}` })
-}
-
 // --- API key dialog helpers -------------------------------------------------
 
 function getDialog(): HTMLElement {
@@ -459,24 +448,31 @@ beforeEach(() => {
 })
 
 describe('calculator page', () => {
-  it('renders one h1, landmarks, the expression field, full keypad, examples, configured key status, and the session-key disclosures', () => {
+  it('renders a calculator-only page: one h1, main panel, expression field, full keypad, idle result, theme and key controls, and no extra page chrome', () => {
     mockBackend()
     render(<App />)
 
     const headings = screen.getAllByRole('heading', { level: 1 })
     expect(headings).toHaveLength(1)
-    expect(headings[0]).toHaveTextContent(/whole expression/i)
-    expect(headings[0]).toHaveTextContent(/in one line/i)
+    expect(headings[0]).toHaveTextContent('Calculator')
 
-    expect(screen.getByRole('banner')).toBeInTheDocument()
-    expect(screen.getByRole('main')).toBeInTheDocument()
-    expect(screen.getByRole('contentinfo')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 2, name: 'Try an example' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 2, name: 'How it works' })).toBeInTheDocument()
+    expect(screen.getByRole('main')).toHaveAccessibleName('Calculator')
+    // The page is the calculator: no hero, examples, help, footer, or links
+    // beyond the skip link.
+    expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    const bodyText = document.body.textContent ?? ''
+    expect(bodyText).not.toMatch(/Try an example|How it works|Session key|Source on GitHub|Use example/i)
 
     const skipLink = screen.getByRole('link', { name: /skip to content/i })
     expect(skipLink).toHaveAttribute('href', '#main')
     expect(document.getElementById('main')).toBeInTheDocument()
+
+    // Light is the default theme; the toggle is the first header control.
+    expect(document.documentElement.dataset.theme).toBe('light')
+    const themeToggle = screen.getByRole('button', { name: 'Switch to dark theme' })
+    expect(themeToggle).toHaveAttribute('title', 'Switch to dark theme')
 
     // A stored session key configures the app without opening the dialog or
     // making any request (keys are only stored after verification).
@@ -484,9 +480,10 @@ describe('calculator page', () => {
     expect(screen.getByText('API key configured')).toBeInTheDocument()
     expect(screen.queryByText('API key required')).not.toBeInTheDocument()
     expect(getHeaderUpdateButton()).toBeInTheDocument()
+    expect(getHeaderUpdateButton()).toHaveAttribute('aria-describedby', 'api-key-status')
 
     const input = getExpressionInput()
-    expect(input).toHaveAttribute('placeholder', 'e.g. (5 + 3) * 2')
+    expect(input).toHaveAttribute('placeholder', 'Type an expression')
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
     expect(document.activeElement).toBe(input)
@@ -498,28 +495,17 @@ describe('calculator page', () => {
       expect(within(keypad).getByRole('button', { name })).toBeInTheDocument()
     }
 
-    for (const example of REQUIRED_EXAMPLES) {
-      expect(getExampleButton(example)).toBeInTheDocument()
-    }
-    expect(screen.getAllByRole('button', { name: /^use example:/i })).toHaveLength(5)
-
     const region = getResultRegion()
     expect(region).toHaveAttribute('aria-live', 'polite')
     expect(region).toHaveAttribute('aria-busy', 'false')
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(region).toHaveAccessibleName('Result')
+    expect(within(region).getByText('0')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(bodyText).not.toContain(API_KEY)
 
-    const text = document.body.textContent ?? ''
-    // Honest session-key copy in footer and help; no build-time credential claims.
-    expect(text).toMatch(/Session key:/)
-    expect(text).toMatch(/sessionStorage/)
-    expect(text).toMatch(/never compiled into the bundle/i)
-    expect(text).toMatch(/devtools/i)
-    expect(text).toMatch(/demo key, not a production secret/i)
-    expect(text).toMatch(/Your API key:/)
-    expect(text).toMatch(/GET \/api\/v1\/ping/)
-    expect(text).toMatch(/X-API-Key/)
-    expect(text).not.toMatch(/VITE_[A-Z_]*KEY/)
-    expect(text).not.toContain(API_KEY)
+    // The key UI is an icon control with a status dot; state is exposed as an
+    // accessible description for screen readers.
+    expect(getHeaderUpdateButton().querySelector('.key-status-dot')).toHaveClass('is-set')
 
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -536,9 +522,6 @@ describe('calculator page', () => {
 
     const region = getResultRegion()
     expect(await within(region).findByText('987.5')).toBeInTheDocument()
-    expect(within(region).getByText('(5 + 3) * 2')).toBeInTheDocument()
-    expect(within(region).getByText(/from go api/i)).toBeInTheDocument()
-    expect(within(region).getByText(/evaluated/i)).toBeInTheDocument()
     expect(within(region).queryByText('16')).not.toBeInTheDocument()
     expect(screen.queryByText('16')).not.toBeInTheDocument()
     expect(region).toHaveAttribute('aria-busy', 'false')
@@ -569,7 +552,6 @@ describe('calculator page', () => {
     expect(await within(region).findByText('3.5')).toBeInTheDocument()
     expect(input).toHaveValue(rawExpression)
     expect(lastRequestBody()).toEqual({ expression: rawExpression })
-    expect(region.textContent).toContain(rawExpression)
   })
 
   it('submits with the Calculate (=) button using the session key', async () => {
@@ -633,32 +615,6 @@ describe('calculator page', () => {
     expect(calculateButton).toBeEnabled()
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
-
-  it.each([
-    ['(5 + 3) * 2', 16.5],
-    ['10 / (2 + 3)', 2.5],
-    ['sqrt(25) + 5', 10.5],
-    ['2 ^ 3 + 10', 18.5],
-    ['(15 + 5) / 2', 10.25],
-  ] as const)(
-    'clicking the example "%s" fills the field and calculates through the API with the session key',
-    async (expression, apiResult) => {
-      mockCalculate((submitted) => jsonResponse({ expression: submitted, result: apiResult }))
-      render(<App />)
-
-      fireEvent.click(getExampleButton(expression))
-
-      const region = getResultRegion()
-      expect(await within(region).findByText(String(apiResult))).toBeInTheDocument()
-      const input = getExpressionInput()
-      expect(input).toHaveValue(expression)
-      expect(input.selectionStart).toBe(expression.length)
-      expect(within(region).getByText(expression)).toBeInTheDocument()
-      expect(lastRequestBody()).toEqual({ expression })
-      expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-    },
-  )
 
   it('inserts every digit and the decimal point from the keypad without calculating', () => {
     mockBackend()
@@ -738,7 +694,6 @@ describe('calculator page', () => {
     fireEvent.click(within(getKeypad()).getByRole('button', { name: 'Calculate' }))
     const region = getResultRegion()
     expect(await within(region).findByText('20')).toBeInTheDocument()
-    expect(within(region).getByText('((2+3)*4)')).toBeInTheDocument()
     expect(lastRequestBody()).toEqual({ expression: '((2+3)*4)' })
     expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
     expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -800,7 +755,7 @@ describe('calculator page', () => {
 
     typeExpression('3 + 3')
     expect(within(region).queryByText('4')).not.toBeInTheDocument()
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
 
     typeExpression('1 / 0')
     pressEnter()
@@ -809,7 +764,7 @@ describe('calculator page', () => {
     // Editing to a valid expression clears the backend error and returns to idle.
     typeExpression('2 + 2')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
     const input = getExpressionInput()
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
@@ -846,7 +801,7 @@ describe('calculator page', () => {
     pressKey('Clear')
     expect(input).toHaveValue('')
     expect(within(region).queryByText('4')).not.toBeInTheDocument()
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
 
     typeExpression('1 / 0')
     pressEnter()
@@ -855,7 +810,7 @@ describe('calculator page', () => {
     pressKey('Clear')
     expect(input).toHaveValue('')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })
@@ -873,8 +828,10 @@ describe('calculation errors from the backend', () => {
       const alert = await screen.findByRole('alert')
       expect(within(alert).getByText(title)).toBeInTheDocument()
       expect(within(alert).getByText(message)).toBeInTheDocument()
-      expect(within(alert).getByText(`HTTP ${httpStatus}`)).toBeInTheDocument()
-      expect(within(alert).getByText(code)).toBeInTheDocument()
+      // The calculator UI shows a plain annotation, not HTTP/code chips.
+      expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+      expect(within(alert).queryByRole('list', { name: 'Error details' })).not.toBeInTheDocument()
+      expect(alert).not.toHaveTextContent(code)
       const status = screen.getByRole('status')
       expect(status).toHaveAttribute('aria-busy', 'false')
       // The assertive error alert is a sibling of the polite status region, not nested inside it.
@@ -908,11 +865,11 @@ describe('calculation errors from the backend', () => {
       pressEnter()
 
       const alert = await screen.findByRole('alert')
-      // Backend 400 errors keep their title/message and HTTP/code chips.
+      // Backend errors keep title and message; the UI shows no HTTP/code chips.
       expect(within(alert).getByText(title)).toBeInTheDocument()
       expect(within(alert).getByText(message)).toBeInTheDocument()
-      expect(within(alert).getByText('HTTP 400')).toBeInTheDocument()
-      expect(within(alert).getByText(code)).toBeInTheDocument()
+      expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+      expect(alert).not.toHaveTextContent(code)
       expect(within(alert).queryByText('Invalid expression')).not.toBeInTheDocument()
       expect(fetchMock).toHaveBeenCalledTimes(1)
       expect(getUrl(getFetchCall(0)[0])).toBe(CALCULATE_URL)
@@ -940,8 +897,6 @@ describe('calculation errors from the backend', () => {
     expect(within(alert).getByText(/too many requests/i)).toBeInTheDocument()
     expect(within(alert).getByText(/try again in 30s/i)).toBeInTheDocument()
     expect(alert).toHaveTextContent(/per client IP/i)
-    expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
-    expect(within(alert).getByText('rate_limit_exceeded')).toBeInTheDocument()
     const input = getExpressionInput()
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input.closest('[data-invalid]')).toBeNull()
@@ -967,8 +922,6 @@ describe('calculation errors from the backend', () => {
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('Rate limit reached')).toBeInTheDocument()
     expect(within(alert).getByText(/try again in 45s/i)).toBeInTheDocument()
-    expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
-    expect(within(alert).getByText('rate_limit_exceeded')).toBeInTheDocument()
   })
 
   it.each([
@@ -998,7 +951,6 @@ describe('calculation errors from the backend', () => {
       const alert = await screen.findByRole('alert')
       expect(within(alert).getByText('Rate limit reached')).toBeInTheDocument()
       expect(within(alert).getByText(/wait a moment, then try again/i)).toBeInTheDocument()
-      expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
       const input = getExpressionInput()
       expect(input).not.toHaveAttribute('aria-invalid')
       expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
@@ -1010,7 +962,6 @@ describe('calculation errors from the backend', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
       expect(input).not.toHaveAttribute('aria-invalid')
       expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint')
-      expect(within(region).getByText('2 + 2')).toBeInTheDocument()
       expect(fetchMock).toHaveBeenCalledTimes(2)
     },
   )
@@ -1026,8 +977,6 @@ describe('calculation errors from the backend', () => {
     expect(within(alert).getByText('Server error')).toBeInTheDocument()
     expect(alert).toHaveTextContent(/unexpected error while evaluating/i)
     expect(alert).toHaveTextContent(/server-side problem/i)
-    expect(within(alert).getByText('HTTP 500')).toBeInTheDocument()
-    expect(within(alert).getByText('internal_error')).toBeInTheDocument()
     const input = getExpressionInput()
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input.closest('[data-invalid]')).toBeNull()
@@ -1044,8 +993,6 @@ describe('calculation errors from the backend', () => {
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('Unexpected response')).toBeInTheDocument()
     expect(alert).toHaveTextContent(/not with a calculation result/i)
-    expect(within(alert).getByText('HTTP 200')).toBeInTheDocument()
-    expect(within(alert).getByText('invalid_response')).toBeInTheDocument()
     const input = getExpressionInput()
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input).toHaveAttribute('aria-describedby', 'expression-input-hint calculation-error')
@@ -1064,7 +1011,6 @@ describe('calculation errors from the backend', () => {
     expect(within(alert).getByText(`Could not reach the API at ${BASE_URL}.`)).toBeInTheDocument()
     expect(alert).toHaveTextContent(/make sure the go backend is running/i)
     expect(alert).toHaveTextContent(/CORS_ALLOWED_ORIGINS/)
-    expect(within(alert).getByText('network_error')).toBeInTheDocument()
     expect(within(alert).queryByText('HTTP 0')).not.toBeInTheDocument()
     const input = getExpressionInput()
     expect(input).not.toHaveAttribute('aria-invalid')
@@ -1236,7 +1182,7 @@ describe('frontend syntax validation', () => {
 
     typeExpression('2 + 3')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(within(getResultRegion()).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(getResultRegion()).getByText('0')).toBeInTheDocument()
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input.closest('[data-invalid]')).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
@@ -1287,7 +1233,7 @@ describe('live validation as you type', () => {
     expect(input.closest('[data-invalid]')).toBeNull()
     expect(calculate).toBeEnabled()
     expect(calculate).toHaveAttribute('title', 'Calculate (Enter)')
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
 
     fireEvent.click(calculate)
@@ -1392,7 +1338,7 @@ describe('live validation as you type', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(input).not.toHaveAttribute('aria-invalid')
     expect(input.closest('[data-invalid]')).toBeNull()
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
     expect(calculate).toBeEnabled()
     expect(fetchMock).not.toHaveBeenCalled()
 
@@ -1402,7 +1348,7 @@ describe('live validation as you type', () => {
     pressKey('Clear')
     expect(input).toHaveValue('')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
     expect(calculate).toBeEnabled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -1443,13 +1389,80 @@ describe('live validation as you type', () => {
     fireEvent.click(calculate)
     const alert = await screen.findByRole('alert')
     expect(within(alert).getByText('Division by zero')).toBeInTheDocument()
-    expect(within(alert).getByText('HTTP 400')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     // Backend errors carry a code/status, so they do not disable retry.
     expect(calculate).toBeEnabled()
 
     pressEnter()
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('theme', () => {
+  it('toggles between light and dark via the header control and persists only the theme preference', () => {
+    mockBackend()
+    render(<App />)
+
+    expect(document.documentElement.dataset.theme).toBe('light')
+    const toggle = screen.getByRole('button', { name: 'Switch to dark theme' })
+    expect(toggle).toHaveAttribute('title', 'Switch to dark theme')
+
+    fireEvent.click(toggle)
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(screen.getByRole('button', { name: 'Switch to light theme' })).toHaveAttribute(
+      'title',
+      'Switch to light theme',
+    )
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+    // Only the theme preference is in localStorage; the API key stays session-only.
+    expect(localStorage.getItem(API_KEY_STORAGE_KEY)).toBeNull()
+    expect(Object.keys(localStorage)).toEqual([THEME_STORAGE_KEY])
+    expect(storedKey()).toBe(API_KEY)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }))
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
+    expect(screen.getByRole('button', { name: 'Switch to dark theme' })).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('defaults to the OS dark preference and lets a stored preference override it', () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: query === '(prefers-color-scheme: dark)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    )
+    mockBackend()
+    const first = render(<App />)
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(screen.getByRole('button', { name: 'Switch to light theme' })).toBeInTheDocument()
+    first.unmount()
+
+    localStorage.setItem(THEME_STORAGE_KEY, 'light')
+    render(<App />)
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(screen.getByRole('button', { name: 'Switch to dark theme' })).toBeInTheDocument()
+  })
+
+  it('still toggles in memory when localStorage writes are unavailable', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage blocked')
+    })
+    mockBackend()
+    render(<App />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to dark theme' }))
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(screen.getByRole('button', { name: 'Switch to light theme' })).toBeInTheDocument()
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
   })
 })
 
@@ -1466,11 +1479,12 @@ describe('API key dialog when no key is stored', () => {
     expect(dialog).toHaveAccessibleName('Enter your API key')
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(dialog).toHaveAttribute('aria-describedby', 'api-key-modal-description')
-    expect(dialog).toHaveTextContent(/CALCULATOR_API_KEY/)
     expect(dialog).toHaveTextContent(/GET \/api\/v1\/ping/)
     expect(dialog).toHaveTextContent(/sessionStorage/)
-    expect(dialog).toHaveTextContent(/never built into the app bundle/i)
     expect(dialog).toHaveTextContent(/closes only after the API verifies the key/i)
+    expect(dialog).toHaveTextContent(/use a demo key/i)
+    // The dialog is about the key, not developer setup trivia.
+    expect(dialog).not.toHaveTextContent(/CALCULATOR_API_KEY|never built into the app bundle/i)
 
     const input = getKeyInput()
     expect(input).toHaveAttribute('type', 'password')
@@ -1673,8 +1687,8 @@ describe('API key dialog when no key is stored', () => {
     expect(alert).toHaveTextContent(/then try again/i)
     expect(alert).not.toHaveTextContent(/Update API key/)
     expect(alert).not.toHaveTextContent(/VITE_/)
-    expect(within(alert).getByText('HTTP 401')).toBeInTheDocument()
-    expect(within(alert).getByText('unauthorized')).toBeInTheDocument()
+    expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+    expect(alert).not.toHaveTextContent('unauthorized')
 
     const input = getKeyInput()
     expect(input).toHaveValue('wrong-key')
@@ -1709,8 +1723,6 @@ describe('API key dialog when no key is stored', () => {
     expect(within(alert).getByText('Too many requests. Try again in 30s.')).toBeInTheDocument()
     expect(alert).toHaveTextContent(/per client IP/i)
     expect(alert).not.toHaveTextContent(/rejected/i)
-    expect(within(alert).getByText('HTTP 429')).toBeInTheDocument()
-    expect(within(alert).getByText('rate_limit_exceeded')).toBeInTheDocument()
     expect(getKeyInput()).not.toHaveAttribute('aria-invalid')
     expect(getSubmitButton()).toBeEnabled()
     expect(storedKey()).toBeNull()
@@ -1771,8 +1783,8 @@ describe('API key dialog when no key is stored', () => {
       const alert = await within(getDialog()).findByRole('alert')
       expect(within(alert).getByText('Unexpected response')).toBeInTheDocument()
       expect(within(alert).getByText(/not with a key verification response/i)).toBeInTheDocument()
-      expect(within(alert).getByText('HTTP 200')).toBeInTheDocument()
-      expect(within(alert).getByText('invalid_response')).toBeInTheDocument()
+      expect(within(alert).queryByText(/HTTP \d/)).not.toBeInTheDocument()
+      expect(alert).not.toHaveTextContent('invalid_response')
       expect(alert).toHaveTextContent(/VITE_API_BASE_URL/)
       expect(getKeyInput()).not.toHaveAttribute('aria-invalid')
       expect(storedKey()).toBeNull()
@@ -1915,7 +1927,7 @@ describe('API key dialog when a key is already stored', () => {
     const close = getCloseUpdateButton()
     expect(cancel).toBeEnabled()
     expect(close).toBeEnabled()
-    expect(dialog).toHaveTextContent(/Cancel, Escape, or clicking outside closes this dialog and keeps the current key/i)
+    expect(dialog).toHaveTextContent(/Changes are saved only after the API verifies the key. Cancel keeps the current key/i)
     expect(getExpressionInput().closest('[inert]')).not.toBeNull()
     expect(document.body.style.overflow).toBe('hidden')
 
@@ -2133,7 +2145,7 @@ describe('API key dialog when a key is already stored', () => {
 
     // A key change clears the old result/error but keeps the expression text.
     expect(within(region).queryByText('16')).not.toBeInTheDocument()
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
     expect(getExpressionInput()).toHaveValue('2 + 2')
     expect(getExpressionInput().closest('[data-invalid]')).toBeNull()
 
@@ -2418,7 +2430,7 @@ describe('calculation 401 and session recovery', () => {
     expect(screen.getByText('API key required')).toBeInTheDocument()
     expect(expressionInput.closest('[inert]')).not.toBeNull()
     expect(screen.getAllByRole('alert')).toHaveLength(1)
-    expect(within(getResultRegion()).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(getResultRegion()).getByText('0')).toBeInTheDocument()
     expect(within(getResultRegion()).queryByText(/calculating/i)).not.toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(getExpressionInput()).not.toHaveAttribute('aria-invalid')
@@ -2436,7 +2448,7 @@ describe('calculation 401 and session recovery', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(getUrl(getFetchCall(1)[0])).toBe(PING_URL)
     expect(getRequestHeader('X-API-Key', 1)).toBe(NEW_KEY)
-    expect(within(getResultRegion()).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(getResultRegion()).getByText('0')).toBeInTheDocument()
 
     // The preserved expression can be submitted immediately with the new key.
     pressEnter()
@@ -2627,8 +2639,10 @@ describe('calculation 401 and session recovery', () => {
     })
     render(<App />)
 
-    fireEvent.click(getExampleButton('(5 + 3) * 2'))
-    fireEvent.click(getExampleButton('10 / (2 + 3)'))
+    typeExpression('(5 + 3) * 2')
+    pressEnter()
+    typeExpression('10 / (2 + 3)')
+    pressEnter()
 
     await act(async () => {
       first.resolve(errorResponse(401, 'unauthorized', 'Missing or invalid API key'))
@@ -2676,7 +2690,6 @@ describe('result display', () => {
 
       const region = getResultRegion()
       expect(await within(region).findByText(expected)).toBeInTheDocument()
-      expect(within(region).getByText(expression)).toBeInTheDocument()
       expect(region).toHaveAttribute('aria-busy', 'false')
       expect(fetchMock).toHaveBeenCalledTimes(1)
       expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
@@ -2703,13 +2716,37 @@ describe('result display', () => {
 
     const region = getResultRegion()
     expect(await within(region).findByText('4')).toBeInTheDocument()
-    expect(within(region).getByText('2 + 2')).toBeInTheDocument()
-    expect(within(region).getByText(/from go api/i)).toBeInTheDocument()
     // The UI intentionally does not surface cache state; the field is tolerated
     // (even when malformed) because the parser reads only expression and result.
     expect(region).not.toHaveTextContent(/cached/i)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+  })
+
+  it('auto-scales long results with the design.md sizes (46px, 36px, 28px, 22px)', async () => {
+    mockCalculate((expression) => jsonResponse({ expression, result: Number(expression) }))
+    render(<App />)
+
+    const cases: Array<[string, string]> = [
+      ['12345678', ''],
+      ['123456789', 'result-value--36'],
+      ['123456789012', 'result-value--28'],
+      ['123456789012345', 'result-value--22'],
+    ]
+    const region = getResultRegion()
+    for (const [expression, expectedClass] of cases) {
+      typeExpression(expression)
+      pressEnter()
+      const result = await within(region).findByText(expression)
+      expect(result).toHaveClass('result-value')
+      if (expectedClass) {
+        expect(result).toHaveClass(expectedClass)
+      } else {
+        expect(result).not.toHaveClass('result-value--36', 'result-value--28', 'result-value--22')
+      }
+      expect(result).toHaveAttribute('title', expression)
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 
   it('replaces the previous result when the same expression is submitted again', async () => {
@@ -2758,7 +2795,7 @@ describe('request lifecycle', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores a stale response when a newer example supersedes an in-flight request', async () => {
+  it('ignores a stale response when a newer submit supersedes an in-flight request', async () => {
     const first = deferred<Response>()
     const second = deferred<Response>()
     const signals: Array<AbortSignal | undefined> = []
@@ -2768,11 +2805,13 @@ describe('request lifecycle', () => {
     })
     render(<App />)
 
-    fireEvent.click(getExampleButton('(5 + 3) * 2'))
+    typeExpression('(5 + 3) * 2')
+    pressEnter()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(signals[0]?.aborted).toBe(false)
 
-    fireEvent.click(getExampleButton('10 / (2 + 3)'))
+    typeExpression('10 / (2 + 3)')
+    pressEnter()
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(signals[0]?.aborted).toBe(true)
     expect(signals[1]?.aborted).toBe(false)
@@ -2816,7 +2855,7 @@ describe('request lifecycle', () => {
     typeExpression('3 + 3')
     expect(capturedSignal?.aborted).toBe(true)
     expect(within(region).queryByText(/calculating/i)).not.toBeInTheDocument()
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
     expect(region).toHaveAttribute('aria-busy', 'false')
 
     // A late response for the abandoned expression must not surface.
@@ -2829,7 +2868,6 @@ describe('request lifecycle', () => {
     // The edited expression can be submitted cleanly and gets a fresh response.
     pressEnter()
     expect(await within(region).findByText('7')).toBeInTheDocument()
-    expect(within(region).getByText('3 + 3')).toBeInTheDocument()
     expect(lastRequestBody()).toEqual({ expression: '3 + 3' })
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
@@ -2844,8 +2882,10 @@ describe('request lifecycle', () => {
     })
     render(<App />)
 
-    fireEvent.click(getExampleButton('(5 + 3) * 2'))
-    fireEvent.click(getExampleButton('10 / (2 + 3)'))
+    typeExpression('(5 + 3) * 2')
+    pressEnter()
+    typeExpression('10 / (2 + 3)')
+    pressEnter()
 
     await act(async () => {
       first.reject(new DOMException('The request was aborted.', 'AbortError'))
@@ -2894,7 +2934,7 @@ describe('request lifecycle', () => {
     // The key change clears stale calculation state and aborts the old request.
     await waitFor(() => expect(capturedSignal?.aborted).toBe(true))
     expect(within(region).queryByText(/calculating/i)).not.toBeInTheDocument()
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
     expect(getExpressionInput()).toHaveValue('2 + 2')
     expect(storedKey()).toBe(NEW_KEY)
 
@@ -2937,7 +2977,8 @@ describe('input focus and keyboard behaviour', () => {
     expect(input).toHaveValue('7')
     expect(document.activeElement).not.toBe(input)
 
-    fireEvent.click(getExampleButton('(5 + 3) * 2'))
+    typeExpression('(5 + 3) * 2')
+    pressEnter()
     expect(input).toHaveValue('(5 + 3) * 2')
     expect(document.activeElement).not.toBe(input)
     const region = getResultRegion()
@@ -2947,7 +2988,7 @@ describe('input focus and keyboard behaviour', () => {
     fireEvent.click(within(getKeypad()).getByRole('button', { name: 'Clear' }))
     expect(input).toHaveValue('')
     expect(document.activeElement).not.toBe(input)
-    expect(within(region).getByText(/your answer will appear here/i)).toBeInTheDocument()
+    expect(within(region).getByText('0')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
