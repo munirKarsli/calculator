@@ -203,6 +203,9 @@ scan:
 	if math.IsInf(value, 0) || math.IsNaN(value) {
 		return token{}, 0, newError(CodeNumericOverflow, "Number is out of range for float64", start+1)
 	}
+	if err := checkIntegerLiteralExact(text, value, start+1); err != nil {
+		return token{}, 0, err
+	}
 
 	return token{kind: tokenNumber, text: text, value: value, pos: start + 1}, i, nil
 }

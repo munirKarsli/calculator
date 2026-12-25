@@ -79,6 +79,14 @@ const ERROR_CASES = [
     inputInvalid: true,
   },
   {
+    expression: '9007199254740992+1',
+    status: 400,
+    code: 'inexact_result',
+    title: 'Inexact result',
+    message: 'Exact integer result is not representable in float64 at position 17',
+    inputInvalid: true,
+  },
+  {
     expression: '2 + 2',
     status: 400,
     code: 'invalid_request',

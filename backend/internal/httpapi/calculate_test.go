@@ -308,6 +308,130 @@ func TestCalculateNormalizesDecimalResults(t *testing.T) {
 	}
 }
 
+func TestCalculateInexactIntegerPrecision(t *testing.T) {
+	env := newTestEnv(t, 1000, time.Minute)
+
+	tests := []struct {
+		expression string
+		wantCode   string
+		wantMsg    string
+	}{
+		{"9007199254740992+1", "inexact_result", "Exact integer result is not representable in float64 at position 17"},
+		{"9007199254740992+3", "inexact_result", "Exact integer result is not representable in float64 at position 17"},
+		{"9007199254740991*3", "inexact_result", "Exact integer result is not representable in float64 at position 17"},
+		{"10000000000000000+1", "inexact_result", "Exact integer result is not representable in float64 at position 18"},
+		{"-9007199254740992-1", "inexact_result", "Exact integer result is not representable in float64 at position 18"},
+		{"2^53+1", "inexact_result", "Exact integer result is not representable in float64 at position 5"},
+		{"9007199254740993", "inexact_result", "Integer literal is not exactly representable in float64 at position 1"},
+		{"1 + 9007199254740993", "inexact_result", "Integer literal is not exactly representable in float64 at position 5"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.expression, func(t *testing.T) {
+			rec := postCalculate(env, calculateBody(t, tt.expression), nil)
+			decodeError(t, rec, http.StatusBadRequest, tt.wantCode, tt.wantMsg)
+			if _, ok := env.cache.Get(tt.expression); ok {
+				t.Errorf("cache contains %q after an inexact_result error; errors must not be cached", tt.expression)
+			}
+			if strings.Contains(rec.Body.String(), `"cached"`) {
+				t.Errorf("error body %s contains cached; errors must not carry cached", rec.Body.String())
+			}
+		})
+	}
+
+	// Repeating the same expression returns the same error and never a cached
+	// success.
+	expression := "9007199254740992+1"
+	body := calculateBody(t, expression)
+	first := postCalculate(env, body, nil)
+	second := postCalculate(env, body, nil)
+	firstErr := decodeErrorCode(t, first, http.StatusBadRequest, "inexact_result")
+	secondErr := decodeErrorCode(t, second, http.StatusBadRequest, "inexact_result")
+	if firstErr.Error.Message != secondErr.Error.Message {
+		t.Errorf("repeated error message changed: %q then %q", firstErr.Error.Message, secondErr.Error.Message)
+	}
+	if strings.Contains(second.Body.String(), `"cached"`) {
+		t.Errorf("repeated error body %s contains cached", second.Body.String())
+	}
+}
+
+func TestCalculateExactIntegerResults(t *testing.T) {
+	env := newTestEnv(t, 1000, time.Minute)
+
+	tests := []struct {
+		expression string
+		want       string // exact JSON result fragment
+	}{
+		{"9007199254740991", `"result":9007199254740991`},
+		{"9007199254740992", `"result":9007199254740992`},
+		{"9007199254740994", `"result":9007199254740994`},
+		{"9007199254740991+1", `"result":9007199254740992`},
+		{"9007199254740992+0", `"result":9007199254740992`},
+		{"9007199254740992+2", `"result":9007199254740994`},
+		{"9007199254740992+4", `"result":9007199254740996`},
+		{"9007199254740992-1", `"result":9007199254740991`},
+		{"9007199254740992*2", `"result":18014398509481984`},
+		{"9007199254740992*3", `"result":27021597764222976`},
+		{"1234567890123456", `"result":1234567890123456`},
+		{"10000000000000000+2", `"result":10000000000000002`},
+		{"9007199254740994/2", `"result":4503599627370497`},
+		{"100000000000000000000%", `"result":1000000000000000000`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.expression, func(t *testing.T) {
+			rec := postCalculate(env, calculateBody(t, tt.expression), nil)
+			if got := decodeCalculateSuccess(t, rec).Expression; got != tt.expression {
+				t.Errorf("expression = %q, want echo %q", got, tt.expression)
+			}
+			if !strings.Contains(rec.Body.String(), tt.want) {
+				t.Errorf("body = %s, want substring %s", rec.Body.String(), tt.want)
+			}
+		})
+	}
+
+	// Exact integer results are cached and returned identically on a hit.
+	cacheEnv := newTestEnv(t, 1000, time.Minute)
+	expression := "9007199254740992+2"
+	first := postCalculate(cacheEnv, calculateBody(t, expression), nil)
+	if got := decodeCalculateSuccess(t, first); got.Cached {
+		t.Fatalf("first request cached = true, want false")
+	}
+	if !strings.Contains(first.Body.String(), `"result":9007199254740994`) {
+		t.Errorf("first body = %s, want exact integer 9007199254740994", first.Body.String())
+	}
+	second := postCalculate(cacheEnv, calculateBody(t, expression), nil)
+	if got := decodeCalculateSuccess(t, second); !got.Cached {
+		t.Fatalf("second request cached = false, want true")
+	}
+	if !strings.Contains(second.Body.String(), `"result":9007199254740994`) {
+		t.Errorf("cached body = %s, want exact integer 9007199254740994", second.Body.String())
+	}
+}
+
+func TestCalculatePreservesLargeFloatApproximations(t *testing.T) {
+	env := newTestEnv(t, 1000, time.Minute)
+
+	// Values at or above 1e21 keep the existing scientific float64
+	// approximation behavior instead of returning inexact_result.
+	tests := []struct {
+		expression string
+		want       string
+	}{
+		{"10000000000000000*10000000000000000", `"result":1e+32`},
+		{"2^100", `"result":1.26765060022823e+30`},
+		{"10^308", `"result":1e+308`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.expression, func(t *testing.T) {
+			rec := postCalculate(env, calculateBody(t, tt.expression), nil)
+			if !strings.Contains(rec.Body.String(), tt.want) {
+				t.Errorf("body = %s, want substring %s", rec.Body.String(), tt.want)
+			}
+		})
+	}
+}
+
 func TestCalculateNormalizesNegativeZero(t *testing.T) {
 	env := newTestEnv(t, 100, time.Minute)
 

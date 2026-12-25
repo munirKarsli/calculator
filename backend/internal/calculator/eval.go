@@ -24,7 +24,14 @@ func evaluate(n node) (float64, error) {
 		if err != nil {
 			return 0, err
 		}
-		return finiteResult(value/100, n.pos)
+		result, err := finiteResult(value/100, n.pos)
+		if err != nil {
+			return 0, err
+		}
+		if err := guardIntegerPercent(value, result, n.pos); err != nil {
+			return 0, err
+		}
+		return result, nil
 
 	case *sqrtNode:
 		value, err := evaluate(n.operand)
@@ -59,16 +66,44 @@ func evaluate(n node) (float64, error) {
 func evaluateBinary(op binaryOp, left, right float64, pos int) (float64, error) {
 	switch op {
 	case opAdd:
-		return finiteResult(left+right, pos)
+		result, err := finiteResult(left+right, pos)
+		if err != nil {
+			return 0, err
+		}
+		if err := guardIntegerSum(left, right, result, pos); err != nil {
+			return 0, err
+		}
+		return result, nil
 	case opSub:
-		return finiteResult(left-right, pos)
+		result, err := finiteResult(left-right, pos)
+		if err != nil {
+			return 0, err
+		}
+		if err := guardIntegerSum(left, -right, result, pos); err != nil {
+			return 0, err
+		}
+		return result, nil
 	case opMul:
-		return finiteResult(left*right, pos)
+		result, err := finiteResult(left*right, pos)
+		if err != nil {
+			return 0, err
+		}
+		if err := guardIntegerProduct(left, right, result, pos); err != nil {
+			return 0, err
+		}
+		return result, nil
 	case opDiv:
 		if right == 0 {
 			return 0, newError(CodeDivisionByZero, "Division by zero", pos)
 		}
-		return finiteResult(left/right, pos)
+		result, err := finiteResult(left/right, pos)
+		if err != nil {
+			return 0, err
+		}
+		if err := guardIntegerQuotient(left, right, result, pos); err != nil {
+			return 0, err
+		}
+		return result, nil
 	case opPow:
 		return evaluatePower(left, right, pos)
 	default:

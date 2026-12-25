@@ -1,17 +1,18 @@
 package calculator
 
-import "strconv"
+import (
+	"math"
+	"strconv"
+)
 
-// NormalizeResult rounds a finite result to 15 significant decimal digits and
-// parses it back, removing the tiny binary floating-point artifacts that
-// ordinary float64 arithmetic leaves behind. For example 0.1+0.2 evaluates to
-// 0.30000000000000004 and (3*3%)+(4*5%) evaluates to 0.29000000000000004;
-// NormalizeResult returns 0.3 and 0.29 respectively.
-//
-// Fifteen significant digits is float64's meaningful precision, so the rounding
-// hides representation error without discarding legitimate digits across
-// magnitudes: 1e-13 stays 1e-13, 1/3 becomes 0.333333333333333, sqrt(2)
-// becomes 1.4142135623731, and integer powers keep their 15 significant digits.
+// NormalizeResult removes binary floating-point noise from a finite result.
+// Non-integer values are rounded to 15 significant decimal digits (0.1+0.2 →
+// 0.3, (3*3%)+(4*5%) → 0.29, 1/3 → 0.333333333333333). Exact integers with
+// magnitude below 1e21 are returned unchanged so 16-digit and larger integer
+// results (for example 9007199254740992, 9007199254740994, 1234567890123456)
+// keep every digit; rounding those to 15 significant digits would corrupt them.
+// Integer-valued results at or above 1e21 (2^100, 10^308) keep the existing
+// 15-significant-digit scientific approximation.
 //
 // The function is idempotent (a value that is already clean round-trips
 // unchanged), normalizes negative zero to positive zero, and never turns a
@@ -22,6 +23,9 @@ func NormalizeResult(value float64) float64 {
 	if value == 0 {
 		// Also normalizes IEEE 754 negative zero to +0.
 		return 0
+	}
+	if math.Abs(value) < exactIntegerLimit && isIntegerValue(value) {
+		return value
 	}
 
 	// FormatFloat with 'g' and 15 digits always emits text ParseFloat accepts

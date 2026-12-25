@@ -20,6 +20,11 @@ const (
 	// CodeNumericOverflow reports a numeric literal or an intermediate result
 	// that cannot be represented as a finite float64.
 	CodeNumericOverflow = "numeric_overflow"
+	// CodeInexactResult reports an integer literal or integer arithmetic result
+	// in the exact-integer range (|value| < 1e21) whose exact value cannot be
+	// represented in float64, such as 9007199254740992 + 1 (2^53 + 1). The
+	// engine returns an explicit error instead of a silently rounded integer.
+	CodeInexactResult = "inexact_result"
 )
 
 // Error is a client-facing calculation error.

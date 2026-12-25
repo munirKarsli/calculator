@@ -375,6 +375,28 @@ describe('describeCalculationError', () => {
     expect(info.hint).toMatch(/VITE_API_BASE_URL/)
   })
 
+  it('maps inexact_result to precision guidance naming the 2^53 limit', () => {
+    const info = describeCalculationError(
+      apiError({
+        status: 400,
+        code: 'inexact_result',
+        message: 'Exact integer result is not representable in float64 at position 17',
+      }),
+    )
+
+    expect(info).toMatchObject({
+      tone: 'danger',
+      title: 'Inexact result',
+      message: 'Exact integer result is not representable in float64 at position 17',
+      code: 'inexact_result',
+      status: 400,
+      inputInvalid: true,
+    })
+    expect(info.hint).toMatch(/2\^53/)
+    expect(info.hint).toMatch(/9007199254740992/)
+    expect(info.hint).not.toMatch(/VITE_/)
+  })
+
   it('flags only expression-related failures as invalidating the input', () => {
     expect(describeEmptyExpression().inputInvalid).toBe(true)
 
@@ -383,6 +405,7 @@ describe('describeCalculationError', () => {
       apiError({ status: 400, code: 'division_by_zero', message: 'Division by zero at position 3' }),
       apiError({ status: 400, code: 'domain_error', message: 'Square root of a negative number at position 1' }),
       apiError({ status: 400, code: 'numeric_overflow', message: 'Numeric overflow at position 4' }),
+      apiError({ status: 400, code: 'inexact_result', message: 'Exact integer result is not representable in float64 at position 17' }),
       apiError({ status: 413, code: 'payload_too_large', message: 'Request body is too large' }),
     ]
     for (const error of expressionErrors) {

@@ -89,6 +89,14 @@ const CONSTRAINT_ERRORS = new Map<string, ConstraintMessage>([
     },
   ],
   [
+    'inexact_result',
+    {
+      title: 'Inexact result',
+      hint: 'Float64 cannot represent every integer above 2^53 (9007199254740992). Use smaller integers or split the expression.',
+      inputInvalid: true,
+    },
+  ],
+  [
     'invalid_request',
     {
       title: 'Request rejected',

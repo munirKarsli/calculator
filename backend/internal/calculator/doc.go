@@ -48,10 +48,21 @@
 // Evaluate never returns NaN, ±Inf, or negative zero. Non-finite outcomes are
 // reported as numeric_overflow or domain_error, and -0 is normalized to +0.
 //
-// Evaluate returns the raw finite float64 (exact IEEE 754 arithmetic). The HTTP
-// API rounds successful results to 15 significant digits with NormalizeResult
-// before caching and responding, hiding binary floating-point noise such as
-// 0.1+0.2 → 0.30000000000000004 (returned as 0.3).
+// Evaluate returns the raw finite float64 (IEEE 754 arithmetic). Integer
+// +, -, *, /, and postfix % are guarded for exactness below 1e21: an operation
+// whose exact integer result is not representable (for example 2^53+1:
+// 9007199254740992+1) returns CodeInexactResult instead of a silently rounded
+// integer. Integer-valued literals below 1e21 must also parse exactly; for
+// example 9007199254740993 is rejected while 9007199254740992 and
+// 9007199254740994 are accepted. Integers with |n| <= 2^53 are exact; some
+// larger integers are representable and accepted. Values at or above 1e21, and
+// power/root/inexact division results, follow float64 approximation as before
+// (2^100, 10^308).
+//
+// The HTTP API normalizes successful results with NormalizeResult before
+// caching and responding: non-integers are rounded to 15 significant digits
+// (0.1+0.2 → 0.30000000000000004 becomes 0.3), while exact integers below 1e21
+// are preserved digit for digit.
 //
 // # Errors
 //
