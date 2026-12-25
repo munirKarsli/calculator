@@ -93,6 +93,15 @@ export function KeyIcon(props: IconProps) {
   )
 }
 
+export function CloseIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m6 6 12 12" />
+      <path d="M18 6 6 18" />
+    </Svg>
+  )
+}
+
 export function EyeIcon(props: IconProps) {
   return (
     <Svg {...props}>

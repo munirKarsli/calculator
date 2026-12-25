@@ -4,7 +4,15 @@ import { KeyIcon, LogoMark } from './components/Icons'
 import { useApiKey } from './hooks/useApiKey'
 
 export default function App() {
-  const { apiKey, isConfigured, modal, openKeyModal, handleKeyRejected, handleKeyVerified } = useApiKey()
+  const {
+    apiKey,
+    isConfigured,
+    modal,
+    openKeyModal,
+    handleKeyRejected,
+    handleKeyVerified,
+    closeKeyModal,
+  } = useApiKey()
   const isModalOpen = modal !== null
   const keyActionLabel = isConfigured ? 'Update API key' : 'Set API key'
 
@@ -114,6 +122,7 @@ export default function App() {
           initialError={modal.initialError}
           returnFocusTo={modal.returnFocusTo}
           onVerified={handleKeyVerified}
+          onCancel={closeKeyModal}
         />
       ) : null}
     </div>

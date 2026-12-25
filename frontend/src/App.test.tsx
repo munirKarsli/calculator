@@ -385,6 +385,14 @@ function getRestoreButton(): HTMLElement {
   return within(getDialog()).getByRole('button', { name: 'Restore current key' })
 }
 
+function getCancelButton(): HTMLElement {
+  return within(getDialog()).getByRole('button', { name: 'Cancel' })
+}
+
+function getCloseUpdateButton(): HTMLElement {
+  return within(getDialog()).getByRole('button', { name: 'Close update dialog' })
+}
+
 function typeApiKey(value: string): HTMLInputElement {
   const input = getKeyInput()
   fireEvent.change(input, { target: { value } })
@@ -1881,7 +1889,7 @@ describe('API key dialog when a key is already stored', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('opens "Update API key" prefilled with the current key and closes only after verifying it unchanged', async () => {
+  it('opens "Update API key" prefilled with the current key, traps focus, and verifies it unchanged', async () => {
     let pingKey: string | null = null
     mockBackend({
       ping: (key) => {
@@ -1903,26 +1911,21 @@ describe('API key dialog when a key is already stored', () => {
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe(API_KEY.length)
     expect(getRestoreButton()).toBeInTheDocument()
-    expect(within(dialog).queryByRole('button', { name: /cancel|close|dismiss/i })).not.toBeInTheDocument()
+    const cancel = getCancelButton()
+    const close = getCloseUpdateButton()
+    expect(cancel).toBeEnabled()
+    expect(close).toBeEnabled()
+    expect(dialog).toHaveTextContent(/Cancel, Escape, or clicking outside closes this dialog and keeps the current key/i)
     expect(getExpressionInput().closest('[inert]')).not.toBeNull()
     expect(document.body.style.overflow).toBe('hidden')
 
-    // Escape and backdrop still cannot dismiss an update dialog.
-    fireEvent.keyDown(dialog, { key: 'Escape' })
-    const backdrop = dialog.parentElement
-    if (backdrop) {
-      fireEvent.click(backdrop)
-    }
-    expect(getDialog()).toBeInTheDocument()
-    expect(fetchMock).not.toHaveBeenCalled()
-
-    // Update mode traps Tab across input, reveal, Submit, and Restore current key.
+    // Update mode traps Tab across Close, input, reveal, Submit, Restore, and Cancel.
     const toggle = within(dialog).getByRole('button', { name: 'Show API key' })
     const submit = getSubmitButton()
     const restore = getRestoreButton()
     fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })
-    expect(document.activeElement).toBe(restore)
-    fireEvent.keyDown(restore, { key: 'Tab' })
+    expect(document.activeElement).toBe(close)
+    fireEvent.keyDown(close, { key: 'Tab' })
     expect(document.activeElement).toBe(input)
     fireEvent.keyDown(input, { key: 'Tab' })
     expect(document.activeElement).toBe(toggle)
@@ -1930,7 +1933,10 @@ describe('API key dialog when a key is already stored', () => {
     expect(document.activeElement).toBe(submit)
     fireEvent.keyDown(submit, { key: 'Tab' })
     expect(document.activeElement).toBe(restore)
-    expect(document.activeElement).not.toBe(backdrop)
+    fireEvent.keyDown(restore, { key: 'Tab' })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.keyDown(cancel, { key: 'Tab' })
+    expect(document.activeElement).toBe(close)
 
     // Submitting the prefilled key unchanged verifies it and closes.
     submitKeyForm()
@@ -1964,6 +1970,137 @@ describe('API key dialog when a key is already stored', () => {
       expect(document.body.style.overflow).not.toBe('hidden')
       expect(getExpressionInput().closest('[inert]')).toBeNull()
     })
+  })
+
+  it('cancels the update dialog with Cancel, keeps the stored key and expression, and returns focus to the trigger', async () => {
+    mockBackend()
+    render(<App />)
+
+    typeExpression('2 + 2')
+    const trigger = getHeaderUpdateButton()
+    trigger.focus()
+    fireEvent.click(trigger)
+
+    expect(getDialog()).toHaveAccessibleName('Update API key')
+    typeApiKey('replacement-key')
+    fireEvent.click(getCancelButton())
+
+    await waitForDialogClosed()
+    await waitFor(() => {
+      expect(document.activeElement).toBe(trigger)
+      expect(document.body.style.overflow).not.toBe('hidden')
+      expect(getExpressionInput().closest('[inert]')).toBeNull()
+    })
+    expect(storedKey()).toBe(API_KEY)
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    expect(getExpressionInput()).toHaveValue('2 + 2')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // The original key remains in use for the next calculation.
+    pressEnter()
+    expect(await within(getResultRegion()).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(getRequestHeader('X-API-Key')).toBe(API_KEY)
+    expect(lastRequestBody()).toEqual({ expression: '2 + 2' })
+  })
+
+  it('dismisses the update dialog with Escape, the close icon, and a backdrop click without changing the stored key', async () => {
+    mockBackend()
+    render(<App />)
+    const trigger = getHeaderUpdateButton()
+
+    const openUpdate = () => {
+      trigger.focus()
+      fireEvent.click(trigger)
+      expect(getDialog()).toHaveAccessibleName('Update API key')
+    }
+    const expectCancelled = async () => {
+      await waitForDialogClosed()
+      await waitFor(() => {
+        expect(document.activeElement).toBe(trigger)
+        expect(document.body.style.overflow).not.toBe('hidden')
+        expect(getExpressionInput().closest('[inert]')).toBeNull()
+      })
+      expect(storedKey()).toBe(API_KEY)
+      expect(screen.getByText('API key configured')).toBeInTheDocument()
+      expect(fetchMock).not.toHaveBeenCalled()
+    }
+
+    // Escape closes the update dialog even after editing the field.
+    openUpdate()
+    typeApiKey('replacement-key')
+    fireEvent.keyDown(getDialog(), { key: 'Escape' })
+    await expectCancelled()
+
+    // The header close icon closes it.
+    openUpdate()
+    typeApiKey('another-key')
+    fireEvent.click(getCloseUpdateButton())
+    await expectCancelled()
+
+    // Clicks inside the dialog do not close it; a backdrop click does.
+    openUpdate()
+    fireEvent.click(getDialog())
+    expect(getDialog()).toBeInTheDocument()
+    const backdrop = getDialog().parentElement
+    expect(backdrop).not.toBeNull()
+    if (backdrop) {
+      fireEvent.click(backdrop)
+    }
+    await expectCancelled()
+  })
+
+  it('cancels an in-flight update verification, aborts the ping, and keeps the stored key', async () => {
+    const pending = deferred<Response>()
+    let capturedSignal: AbortSignal | undefined
+    mockBackend({
+      ping: (_key, init) => {
+        capturedSignal = init?.signal ?? undefined
+        return pending.promise
+      },
+    })
+    render(<App />)
+
+    const trigger = getHeaderUpdateButton()
+    trigger.focus()
+    fireEvent.click(trigger)
+    typeApiKey(NEW_KEY)
+    submitApiKey()
+
+    expect(getVerifyingButton()).toBeDisabled()
+    expect(getDialog()).toHaveAttribute('aria-busy', 'true')
+    expect(getCancelButton()).toBeEnabled()
+    expect(getCloseUpdateButton()).toBeEnabled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(getCancelButton())
+    await waitForDialogClosed()
+    await waitFor(() => {
+      expect(document.activeElement).toBe(trigger)
+      expect(document.body.style.overflow).not.toBe('hidden')
+      expect(getExpressionInput().closest('[inert]')).toBeNull()
+    })
+    expect(capturedSignal).toBeInstanceOf(AbortSignal)
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(storedKey()).toBe(API_KEY)
+
+    // A late verification response after cancellation must not store the key,
+    // reopen anything, or change the active key.
+    await act(async () => {
+      pending.resolve(jsonResponse({ message: 'pong' }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(queryDialog()).toBeNull()
+    expect(storedKey()).toBe(API_KEY)
+    expect(screen.getByText('API key configured')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    typeExpression('2 + 2')
+    pressEnter()
+    expect(await within(getResultRegion()).findByText('16')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(getRequestHeader('X-API-Key', 1)).toBe(API_KEY)
   })
 
   it('replaces the key after a successful update, clears stale calculation state, preserves the expression, and uses the new key next', async () => {

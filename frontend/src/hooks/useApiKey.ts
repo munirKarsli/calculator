@@ -34,6 +34,12 @@ export interface UseApiKeyResult {
   handleKeyRejected: () => void
   /** Called only after the API verified the key (HTTP 200 + {"message":"pong"}). */
   handleKeyVerified: (apiKey: string) => void
+  /**
+   * Closes the dialog in update mode without changing the stored key (Cancel,
+   * Close, Escape, or backdrop). Ignored for the initial dialog, which stays
+   * non-dismissible until a key is verified.
+   */
+  closeKeyModal: () => void
 }
 
 /**
@@ -46,6 +52,9 @@ export interface UseApiKeyResult {
  *   verified key; the old key stays stored until a replacement is verified.
  * - A verification success is the only path that stores a key and closes the
  *   dialog. A failed verification never overwrites the stored key.
+ * - The initial dialog is non-dismissible. The update dialog can be cancelled
+ *   (button, close icon, Escape, or backdrop); cancelling closes it, aborts any
+ *   in-flight verification, and keeps the stored key unchanged.
  * - Every new modal request gets a monotonic requestId. Replacing an open
  *   dialog's request (a calculation 401 while Update is open) therefore
  *   remounts it, resetting field/error/verification state and aborting any
@@ -113,6 +122,12 @@ export function useApiKey(): UseApiKeyResult {
     setModal(null)
   }, [])
 
+  const closeKeyModal = useCallback(() => {
+    // Only the update dialog is cancellable. If a calculation 401 has already
+    // replaced it with an initial dialog, keep that protected dialog open.
+    setModal((current) => (current && current.mode === 'update' ? null : current))
+  }, [])
+
   return {
     apiKey,
     isConfigured: apiKey.length > 0,
@@ -120,5 +135,6 @@ export function useApiKey(): UseApiKeyResult {
     openKeyModal,
     handleKeyRejected,
     handleKeyVerified,
+    closeKeyModal,
   }
 }
