@@ -244,8 +244,8 @@ export function ApiKeyModal({
   const describedBy = error ? `${HINT_ID} ${API_KEY_MODAL_ERROR_ID}` : HINT_ID
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#03060a]/85 backdrop-blur-sm">
-      <div className="flex min-h-dvh items-center justify-center p-4 sm:p-6">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-ink/60">
+      <div className="flex min-h-dvh items-center justify-center p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-6">
         <div
           ref={dialogRef}
           role="dialog"
@@ -254,118 +254,99 @@ export function ApiKeyModal({
           aria-describedby={DESCRIPTION_ID}
           aria-busy={isVerifying || undefined}
           onKeyDown={handleDialogKeyDown}
-          className="relative w-full max-w-md overflow-clip rounded-3xl border border-white/10 bg-panel p-5 shadow-2xl shadow-black/60 sm:p-6"
+          className="relative max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto rounded-[4px] border border-ink bg-paper-light p-5 shadow-[8px_8px_0_rgba(31,29,25,0.3)] sm:p-7"
         >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-16 -top-24 h-52 w-52 rounded-full bg-teal-400/10 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 -left-16 h-44 w-44 rounded-full bg-indigo-500/10 blur-3xl"
-          />
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] border border-ink bg-accent text-paper-light">
+              <KeyIcon className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <h2
+                id={TITLE_ID}
+                className="font-serif text-[1.65rem] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-3xl"
+              >
+                {isUpdate ? 'Update API key' : 'Enter your API key'}
+              </h2>
+            </div>
+          </div>
 
-          <div className="relative">
-            <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-teal-300/20 bg-teal-300/[0.08] text-teal-200">
-                <KeyIcon className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-teal-300">
-                  API access
-                </p>
-                <h2
-                  id={TITLE_ID}
-                  className="mt-1 text-xl font-semibold tracking-tight text-white sm:text-2xl"
-                >
-                  {isUpdate ? 'Update API key' : 'Enter your API key'}
-                </h2>
-              </div>
+          <p id={DESCRIPTION_ID} className="mt-3.5 font-serif text-[14px] leading-relaxed text-ink-soft">
+            {isUpdate
+              ? 'Verify a new key to replace the one stored for this browser session, or submit the current key to keep it. A key is only saved after the API accepts it.'
+              : 'This calculator sends your key as X-API-Key on API requests. Enter the key that matches CALCULATOR_API_KEY in backend/.env; it is verified with GET /api/v1/ping.'}
+          </p>
+
+          <form onSubmit={handleSubmit} noValidate className="mt-5">
+            <label htmlFor={INPUT_ID} className="block font-mono text-[11px] font-medium text-ink-soft">
+              API key
+            </label>
+            <div className="relative mt-2">
+              <input
+                id={INPUT_ID}
+                ref={inputRef}
+                type={showKey ? 'text' : 'password'}
+                value={value}
+                onChange={handleChange}
+                readOnly={isVerifying}
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="Paste your API key"
+                aria-invalid={error?.inputInvalid || undefined}
+                aria-describedby={describedBy}
+                className="h-12 w-full rounded-[2px] border border-ink/50 bg-paper pl-4 pr-12 font-mono text-base text-ink transition-colors placeholder:text-ink-faint focus:border-accent aria-invalid:border-danger aria-invalid:ring-2 aria-invalid:ring-danger/20"
+              />
+              <button
+                type="button"
+                onClick={() => setShowKey((current) => !current)}
+                aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                aria-pressed={showKey}
+                disabled={isVerifying}
+                title={showKey ? 'Hide API key' : 'Show API key'}
+                className="absolute right-0.5 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[2px] text-ink-soft transition-colors hover:bg-paper-dark hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {showKey ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
+              </button>
             </div>
 
-            <p id={DESCRIPTION_ID} className="mt-3 text-[13px] leading-relaxed text-slate-300">
-              {isUpdate
-                ? 'Verify a new key to replace the one stored for this browser session, or submit the current key to keep it. A key is only saved after the API accepts it.'
-                : 'This calculator sends your key as X-API-Key on API requests. Enter the key that matches CALCULATOR_API_KEY in backend/.env; it is verified with GET /api/v1/ping.'}
+            <p id={HINT_ID} className="mt-2.5 font-sans text-[12px] leading-relaxed text-ink-soft">
+              Verified with <code className="font-mono text-[11px] text-ink">GET /api/v1/ping</code>, then
+              saved to this browser&apos;s <code className="font-mono text-[11px] text-ink">sessionStorage</code>{' '}
+              for this session only. It is never built into the app bundle. Anyone with access to this browser
+              can read it.
             </p>
 
-            <form onSubmit={handleSubmit} noValidate className="mt-4">
-              <label
-                htmlFor={INPUT_ID}
-                className="block text-xs font-medium uppercase tracking-[0.12em] text-slate-300"
-              >
-                API key
-              </label>
-              <div className="relative mt-2">
-                <input
-                  id={INPUT_ID}
-                  ref={inputRef}
-                  type={showKey ? 'text' : 'password'}
-                  value={value}
-                  onChange={handleChange}
-                  readOnly={isVerifying}
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  placeholder="Paste your API key"
-                  aria-invalid={error?.inputInvalid || undefined}
-                  aria-describedby={describedBy}
-                  className="h-12 w-full rounded-xl border border-white/10 bg-black/30 pl-4 pr-12 font-mono text-sm text-white placeholder:text-slate-500 focus:outline-none focus-visible:border-teal-300/60 focus-visible:ring-2 focus-visible:ring-teal-300/25 aria-invalid:border-rose-300/50 aria-invalid:ring-rose-300/20"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowKey((current) => !current)}
-                  aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                  aria-pressed={showKey}
-                  disabled={isVerifying}
-                  title={showKey ? 'Hide API key' : 'Show API key'}
-                  className="absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-300/40 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {showKey ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
-                </button>
-              </div>
+            {error ? <ErrorPanel id={API_KEY_MODAL_ERROR_ID} error={error} className="mt-3" /> : null}
 
-              <p id={HINT_ID} className="mt-2 text-[12px] leading-relaxed text-slate-400">
-                Verified with <code className="font-mono text-[11px] text-slate-300">GET /api/v1/ping</code>,
-                then saved to this browser&apos;s{' '}
-                <code className="font-mono text-[11px] text-slate-300">sessionStorage</code> for this session
-                only — never built into the app bundle. Anyone with access to this browser can read it.
-              </p>
+            <button
+              type="submit"
+              disabled={isVerifying}
+              className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-[2px] border border-ink bg-accent px-5 font-sans text-sm font-semibold text-paper-light transition-colors duration-150 hover:bg-accent-strong active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isVerifying ? (
+                <LoaderIcon className="h-4 w-4 motion-safe:animate-spin" />
+              ) : (
+                <KeyIcon className="h-4 w-4" />
+              )}
+              {isVerifying ? 'Verifying…' : 'Submit & verify'}
+            </button>
 
-              {error ? (
-                <ErrorPanel id={API_KEY_MODAL_ERROR_ID} error={error} className="mt-3" />
-              ) : null}
-
+            {canRestoreCurrentKey ? (
               <button
-                type="submit"
+                type="button"
+                onClick={handleRestoreCurrentKey}
                 disabled={isVerifying}
-                className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-linear-to-r from-teal-200 via-sky-300 to-indigo-300 px-5 text-sm font-semibold text-slate-950 shadow-lg shadow-sky-500/10 transition-transform active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-70"
+                className="mt-2 inline-flex h-11 w-full items-center justify-center rounded-[2px] border border-ink/40 bg-paper px-4 font-sans text-sm font-medium text-ink transition-colors hover:border-ink hover:bg-paper-dark disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {isVerifying ? (
-                  <LoaderIcon className="h-4 w-4 motion-safe:animate-spin" />
-                ) : (
-                  <KeyIcon className="h-4 w-4" />
-                )}
-                {isVerifying ? 'Verifying…' : 'Submit & verify'}
+                Restore current key
               </button>
+            ) : null}
+          </form>
 
-              {canRestoreCurrentKey ? (
-                <button
-                  type="button"
-                  onClick={handleRestoreCurrentKey}
-                  disabled={isVerifying}
-                  className="mt-2 inline-flex h-11 w-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] px-4 text-sm font-medium text-slate-200 transition-colors hover:border-white/20 hover:bg-white/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-300/40 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  Restore current key
-                </button>
-              ) : null}
-            </form>
-
-            <p className="mt-4 text-center text-[11px] leading-relaxed text-slate-500">
-              This dialog closes only after the API verifies the key.
-            </p>
-          </div>
+          <p className="mt-4 text-center font-sans text-[11.5px] leading-relaxed text-ink-faint">
+            This dialog closes only after the API verifies the key.
+          </p>
         </div>
       </div>
     </div>

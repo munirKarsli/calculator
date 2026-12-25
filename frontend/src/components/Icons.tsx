@@ -24,23 +24,14 @@ function Svg({ children, ...props }: SvgProps) {
   )
 }
 
-/** Product mark: a division sign on a teal-to-indigo tile. */
+/** Product mark: a division sign stamped in red pencil on an ink-ruled tile. */
 export function LogoMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 40 40" className={className} aria-hidden="true" focusable="false">
-      <defs>
-        <linearGradient id="calculator-mark-gradient" x1="6" y1="4" x2="34" y2="36" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#5eead4" />
-          <stop offset="0.55" stopColor="#38bdf8" />
-          <stop offset="1" stopColor="#818cf8" />
-        </linearGradient>
-      </defs>
-      <rect x="1" y="1" width="38" height="38" rx="11" fill="#0a1018" />
-      <rect x="3" y="3" width="34" height="34" rx="9" fill="url(#calculator-mark-gradient)" />
-      <rect x="3" y="3" width="34" height="34" rx="9" fill="none" stroke="white" strokeOpacity="0.22" strokeWidth="1" />
-      <circle cx="20" cy="13.2" r="2.5" fill="#04131c" />
-      <rect x="11.5" y="18.6" width="17" height="2.8" rx="1.4" fill="#04131c" />
-      <circle cx="20" cy="26.8" r="2.5" fill="#04131c" />
+      <rect x="1.5" y="1.5" width="37" height="37" rx="4" fill="#b53a24" stroke="#1f1d19" strokeWidth="2" />
+      <circle cx="20" cy="13.2" r="2.6" fill="#fbf8f1" />
+      <rect x="11" y="18.7" width="18" height="2.6" fill="#fbf8f1" />
+      <circle cx="20" cy="26.8" r="2.6" fill="#fbf8f1" />
     </svg>
   )
 }

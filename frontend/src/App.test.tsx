@@ -449,8 +449,8 @@ describe('calculator page', () => {
 
     const headings = screen.getAllByRole('heading', { level: 1 })
     expect(headings).toHaveLength(1)
-    expect(headings[0]).toHaveTextContent(/expressions in\./i)
-    expect(headings[0]).toHaveTextContent(/answers out\./i)
+    expect(headings[0]).toHaveTextContent(/whole expression/i)
+    expect(headings[0]).toHaveTextContent(/in one line/i)
 
     expect(screen.getByRole('banner')).toBeInTheDocument()
     expect(screen.getByRole('main')).toBeInTheDocument()

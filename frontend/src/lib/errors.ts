@@ -60,7 +60,7 @@ const CONSTRAINT_ERRORS = new Map<string, ConstraintMessage>([
     'invalid_expression',
     {
       title: 'Invalid expression',
-      hint: 'Check the syntax at the reported position — parentheses, operators, and function calls must be complete.',
+      hint: 'Check the syntax at the reported position. Parentheses, operators, and function calls must be complete.',
       inputInvalid: true,
     },
   ],
@@ -100,7 +100,7 @@ const CONSTRAINT_ERRORS = new Map<string, ConstraintMessage>([
     'payload_too_large',
     {
       title: 'Expression too long',
-      hint: 'Shorten the expression — the API accepts request bodies up to 16 KiB.',
+      hint: 'Shorten the expression. The API accepts request bodies up to 16 KiB.',
       inputInvalid: true,
     },
   ],
@@ -119,7 +119,7 @@ export function describeEmptyExpression(): CalculationErrorInfo {
   return {
     tone: 'info',
     title: 'Enter an expression',
-    message: 'Type a calculation first — for example, (5 + 3) * 2.',
+    message: 'Type a calculation first, for example (5 + 3) * 2.',
     hint: 'Type freely or tap the keypad, then press Enter or =.',
     inputInvalid: true,
   }
@@ -160,7 +160,7 @@ export function describeValidationIssue(
     tone: 'danger',
     title: 'Invalid expression',
     message: issue.message,
-    hint: 'Check the syntax at the reported position — parentheses, operators, and function calls must be complete.',
+    hint: 'Check the syntax at the reported position. Parentheses, operators, and function calls must be complete.',
     inputInvalid: true,
     position: issue.position,
     selection,

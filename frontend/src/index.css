@@ -1,13 +1,38 @@
 @import "tailwindcss";
 
 @theme {
-  --color-canvas: #05080d;
-  --color-panel: #0a1018;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "IBM Plex Serif", ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* Paper, ink, and a single red-pencil accent. Status colors are semantic only. */
+  --color-paper: #f2ede2;
+  --color-paper-light: #fbf8f1;
+  --color-paper-dark: #e9e2d4;
+  --color-key: #fffdf8;
+  --color-rule: #cfc7b6;
+  --color-ink: #1f1d19;
+  --color-ink-soft: #555046;
+  --color-ink-faint: #6b6455;
+  --color-accent: #b53a24;
+  --color-accent-strong: #982f1d;
+  --color-accent-soft: #f1dbd4;
+  --color-accent-wash: #f7ede8;
+  --color-accent-ink: #7d2415;
+  --color-success: #2c6a4d;
+  --color-success-soft: #e0ece4;
+  --color-warning: #8a5410;
+  --color-warning-soft: #f4e9d5;
+  --color-info: #2d5c7a;
+  --color-info-soft: #e2edf3;
+  --color-danger: #9e261c;
+  --color-danger-soft: #f8e4e0;
 }
 
 @layer base {
   html {
-    color-scheme: dark;
+    color-scheme: light;
+    background-color: var(--color-paper);
     scroll-behavior: smooth;
     -webkit-text-size-adjust: 100%;
   }
@@ -16,46 +41,61 @@
     html {
       scroll-behavior: auto;
     }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   body {
     margin: 0;
-    min-height: 100vh;
-    background-color: var(--color-canvas);
-    color: #e2e8f0;
-    font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+    min-height: 100dvh;
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
 
   ::selection {
-    background-color: rgb(94 234 212 / 0.28);
-    color: #f8fafc;
+    background-color: var(--color-accent-soft);
+    color: var(--color-accent-ink);
   }
 
-  :where(a, button):focus-visible {
-    outline: 2px solid #5eead4;
-    outline-offset: 3px;
+  :where(a, button, input, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  button {
+    touch-action: manipulation;
+  }
+
+  code,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
   }
 }
 
-@layer components {
-  /* Layered ambient glows sitting behind the page content. */
-  .page-atmosphere {
-    background:
-      radial-gradient(68rem 42rem at 6% -14%, rgb(45 212 191 / 0.16), transparent 62%),
-      radial-gradient(54rem 38rem at 102% -8%, rgb(99 102 241 / 0.2), transparent 62%),
-      radial-gradient(52rem 36rem at 50% 118%, rgb(56 189 248 / 0.08), transparent 66%);
+@layer utilities {
+  /* A small, flat offset that reads as a sheet of paper, not a glowing card. */
+  .sheet-shadow {
+    box-shadow: 6px 6px 0 rgb(31 29 25 / 0.12);
   }
 
-  /* Faint engineering grid that fades out toward the edges. */
-  .page-grid {
-    background-image:
-      linear-gradient(to right, rgb(148 163 184 / 0.07) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(148 163 184 / 0.07) 1px, transparent 1px);
-    background-size: 64px 64px;
-    -webkit-mask-image: radial-gradient(ellipse 88% 62% at 50% 0%, black 18%, transparent 78%);
-    mask-image: radial-gradient(ellipse 88% 62% at 50% 0%, black 18%, transparent 78%);
+  @media (min-width: 640px) {
+    .sheet-shadow {
+      box-shadow: 8px 8px 0 rgb(31 29 25 / 0.12);
+    }
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
   }
 }

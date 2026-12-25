@@ -55,14 +55,11 @@ export function ExpressionInput({
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3">
-        <label
-          htmlFor={id}
-          className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-teal-300"
-        >
+      <div className="flex items-baseline justify-between gap-3">
+        <label htmlFor={id} className="font-mono text-[11px] font-medium text-ink-soft">
           Expression
         </label>
-        <span className="hidden font-mono text-[10px] uppercase tracking-[0.12em] text-slate-400 sm:inline">
+        <span className="hidden font-mono text-[10px] text-ink-faint sm:inline">
           Free typing · Enter or = to calculate
         </span>
       </div>
@@ -82,7 +79,7 @@ export function ExpressionInput({
         placeholder="e.g. (5 + 3) * 2"
         aria-invalid={invalid || undefined}
         aria-describedby={hasError && errorAlertId ? `${id}-hint ${errorAlertId}` : `${id}-hint`}
-        className="mt-2 block w-full resize-none overflow-y-auto bg-transparent font-mono text-[1.35rem] leading-[1.35] tracking-[-0.01em] text-white caret-teal-300 placeholder:text-slate-400 focus:outline-none sm:text-[1.6rem]"
+        className="mt-2 block min-h-16 w-full resize-none overflow-y-auto bg-transparent font-mono text-[1.5rem] leading-[1.35] tracking-[-0.01em] text-ink caret-accent placeholder:text-ink-faint sm:text-[1.85rem]"
       />
       <p id={`${id}-hint`} className="sr-only">
         Type any expression using numbers, parentheses, decimals, spaces, and the operators plus, minus, times,

@@ -16,17 +16,17 @@ export interface KeyButtonProps {
 
 const VARIANT_CLASSES: Record<KeyButtonVariant, string> = {
   digit:
-    'border-white/10 bg-white/[0.06] text-[17px] font-medium text-slate-50 hover:bg-white/[0.11] active:bg-white/[0.15]',
+    'border-ink/25 bg-key text-[17px] font-medium text-ink hover:border-ink/50 hover:bg-white active:bg-paper-dark',
   operator:
-    'border-teal-300/20 bg-teal-300/[0.08] text-lg font-medium text-teal-100 hover:border-teal-300/35 hover:bg-teal-300/[0.14] active:bg-teal-300/20',
+    'border-ink bg-ink text-[18px] font-medium text-paper-light hover:bg-[#2e2c27] active:bg-[#11100e]',
   function:
-    'border-white/[0.08] bg-white/[0.03] text-[15px] text-slate-200 hover:border-white/15 hover:bg-white/[0.07] active:bg-white/[0.1]',
+    'border-ink/25 bg-paper-dark/70 text-[15px] font-medium text-ink hover:border-ink/45 hover:bg-paper-dark active:bg-[#ddd4c3]',
   utility:
-    'border-white/[0.08] bg-white/[0.03] text-sm text-slate-300 hover:border-white/15 hover:bg-white/[0.07] active:bg-white/[0.1]',
+    'border-ink/25 bg-paper-light text-sm font-medium text-ink-soft hover:border-ink/45 hover:bg-paper-dark active:bg-[#ddd4c3]',
   clear:
-    'border-rose-300/15 bg-rose-400/[0.06] text-[13px] text-rose-100 hover:border-rose-300/30 hover:bg-rose-400/[0.12] active:bg-rose-400/[0.16]',
+    'border-accent/30 bg-accent-soft text-[13px] font-medium text-accent-ink hover:border-accent/60 hover:bg-[#ecd4cd] active:bg-[#e4c6bd]',
   primary:
-    'border-transparent bg-linear-to-r from-teal-300 via-sky-300 to-indigo-300 text-xl font-semibold text-slate-950 shadow-lg shadow-teal-500/20 hover:brightness-110 active:brightness-95',
+    'border-ink bg-accent text-xl font-semibold text-paper-light hover:bg-accent-strong active:bg-[#842817]',
 }
 
 /**
@@ -59,7 +59,7 @@ export function KeyButton({
       disabled={disabled}
       onPointerDown={handlePointerDown}
       onClick={onPress}
-      className={`inline-flex h-12 select-none items-center justify-center rounded-xl border font-mono leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:h-[3.25rem] ${VARIANT_CLASSES[variant]} ${className}`}
+      className={`inline-flex h-12 min-h-12 select-none items-center justify-center rounded-[3px] border font-mono leading-none transition-[background-color,border-color,color,transform] duration-100 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-45 sm:h-14 ${VARIANT_CLASSES[variant]} ${className}`}
     >
       {children}
     </button>

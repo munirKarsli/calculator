@@ -30,7 +30,7 @@ export function Keypad({
   isExpressionInvalid = false,
 }: KeypadProps) {
   return (
-    <div role="group" aria-label="Calculator keypad" className="grid grid-cols-5 gap-2 sm:gap-2.5">
+    <div role="group" aria-label="Calculator keypad" className="grid grid-cols-5 gap-1.5 sm:gap-2">
       <KeyButton
         variant="function"
         ariaLabel="Open parenthesis"

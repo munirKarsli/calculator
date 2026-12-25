@@ -6,10 +6,10 @@ interface SyntaxNote {
 }
 
 const SYNTAX_NOTES: SyntaxNote[] = [
-  { token: '( … )', description: 'Grouping — nest as deep as you need.' },
-  { token: 'sqrt( … )', description: 'Square root; parentheses required.' },
+  { token: '( … )', description: 'Grouping. Nest as deep as you need.' },
+  { token: 'sqrt( … )', description: 'Square root. Parentheses required.' },
   { token: '^', description: 'Power, right-associative: 2 ^ 3 ^ 2 = 512.' },
-  { token: '%', description: 'Postfix percent: 50% is 0.5, 200 * 10% is 20.' },
+  { token: '%', description: 'Postfix percent: 50% is 0.5; 200 * 10% is 20.' },
   { token: '-', description: 'Unary minus binds looser than ^: -2 ^ 2 = -4.' },
 ]
 
@@ -19,59 +19,56 @@ const SYNTAX_NOTES: SyntaxNote[] = [
  */
 export function CalculatorHelp() {
   return (
-    <section
-      aria-labelledby="help-heading"
-      className="relative overflow-clip rounded-3xl border border-white/10 bg-panel/80 p-5 shadow-xl shadow-black/30 sm:p-6"
-    >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 -left-16 h-44 w-44 rounded-full bg-teal-400/10 blur-3xl"
-      />
-      <div className="relative">
-        <p className="font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-teal-300">
-          Good to know
-        </p>
-        <h2 id="help-heading" className="mt-2 text-lg font-semibold tracking-tight text-white sm:text-xl">
-          How it works
-        </h2>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-slate-400">
-          Syntax is checked in your browser as you type — fix any highlighted error to enable
-          calculation, then your expression is sent to{' '}
-          <code className="font-mono text-[11px] text-slate-300">POST /api/v1/calculate</code> and evaluated by the
-          Go engine — no math runs in the browser.
-        </p>
+    <section aria-labelledby="help-heading" className="min-w-0 border-t border-ink/20 pt-6 sm:border-t-0 sm:pt-0">
+      <h2
+        id="help-heading"
+        className="font-serif text-[1.6rem] font-semibold leading-tight tracking-[-0.015em] text-ink"
+      >
+        How it works
+      </h2>
+      <p className="mt-2.5 max-w-prose font-serif text-[14px] leading-relaxed text-ink-soft sm:text-[15px]">
+        Syntax is checked in your browser as you type; fix any highlighted error to enable calculation. Then
+        your expression is sent to{' '}
+        <code className="break-all font-mono text-[12px] text-ink">POST /api/v1/calculate</code> and evaluated
+        by the Go engine. No math runs in the browser.
+      </p>
 
-        <ul className="mt-4 divide-y divide-white/[0.06] border-y border-white/[0.06]">
-          {SYNTAX_NOTES.map((note) => (
-            <li key={note.token} className="flex items-center gap-3 py-1.5">
-              <code className="w-[4.75rem] shrink-0 rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-1 text-center font-mono text-[11px] leading-none text-teal-100">
-                {note.token}
-              </code>
-              <span className="text-pretty text-[12px] leading-relaxed text-slate-400">
-                {note.description}
-              </span>
-            </li>
-          ))}
-        </ul>
+      <dl className="mt-5 border-y border-ink/20">
+        {SYNTAX_NOTES.map((note, index) => (
+          <div
+            key={note.token}
+            className={`grid grid-cols-[4.5rem_minmax(0,1fr)] gap-3 py-2 sm:grid-cols-[5.25rem_minmax(0,1fr)] ${
+              index < SYNTAX_NOTES.length - 1 ? 'border-b border-ink/15' : ''
+            }`}
+          >
+            <dt className="font-mono text-[11.5px] leading-relaxed text-accent">{note.token}</dt>
+            <dd className="text-pretty font-sans text-[12.5px] leading-relaxed text-ink-soft">
+              {note.description}
+            </dd>
+          </div>
+        ))}
+      </dl>
 
-        <p className="mt-3 text-[12px] leading-relaxed text-slate-400">
-          Explicit operators only: write <code className="font-mono text-[11px] text-slate-300">2 * (3)</code>, not{' '}
-          <code className="font-mono text-[11px] text-slate-300">2(3)</code>.{' '}
-          <code className="font-mono text-[11px] text-slate-300">sqrt</code> is the only function.
-        </p>
+      <p className="mt-4 font-sans text-[12.5px] leading-relaxed text-ink-soft">
+        Write explicit operators:{' '}
+        <code className="break-all font-mono text-[11.5px] text-ink">2 * (3)</code>, not{' '}
+        <code className="font-mono text-[11.5px] text-ink">2(3)</code>.{' '}
+        <code className="font-mono text-[11.5px] text-ink">sqrt</code> is the only function.
+      </p>
 
-        <p className="mt-4 flex items-start gap-2 rounded-xl border border-amber-200/15 bg-amber-300/[0.05] p-3 text-[11.5px] leading-relaxed text-amber-50/80">
-          <KeyIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-200" />
+      <aside className="mt-5 border-l-[3px] border-accent bg-accent-wash px-4 py-3.5">
+        <p className="flex items-start gap-2 font-sans text-[12px] leading-relaxed text-ink-soft">
+          <KeyIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
           <span>
-            <span className="font-medium text-amber-100">Your API key:</span> verified with{' '}
-            <code className="font-mono text-[11px] text-amber-50/90">GET /api/v1/ping</code>, then kept in this
-            browser&apos;s <code className="font-mono text-[11px] text-amber-50/90">sessionStorage</code> for this
-            session and sent as <code className="font-mono text-[11px] text-amber-50/90">X-API-Key</code>. It is
-            never built into the bundle, but anyone with access to this browser or its devtools can read it —
-            use a demo key, not a production secret.
+            <span className="font-medium text-ink">Your API key:</span> verified with{' '}
+            <code className="break-all font-mono text-[11px] text-ink">GET /api/v1/ping</code>, then kept in
+            this browser&apos;s <code className="font-mono text-[11px] text-ink">sessionStorage</code> for this
+            session and sent as <code className="font-mono text-[11px] text-ink">X-API-Key</code>. It is never
+            built into the bundle. Anyone with access to this browser or its devtools can read it; use a demo
+            key, not a production secret.
           </span>
         </p>
-      </div>
+      </aside>
     </section>
   )
 }

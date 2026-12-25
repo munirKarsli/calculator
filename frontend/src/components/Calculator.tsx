@@ -188,34 +188,19 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
   )
 
   return (
-    <div className="grid gap-5 pb-12 sm:gap-6 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] lg:items-start">
+    <div className="grid gap-8 pb-2 lg:grid-cols-[minmax(0,1.18fr)_minmax(0,0.82fr)] lg:items-start lg:gap-10 xl:gap-14">
       <section aria-labelledby="calculator-heading" className="min-w-0">
         <h2 id="calculator-heading" className="sr-only">
           Calculator
         </h2>
 
-        <div className="relative overflow-clip rounded-3xl border border-white/10 bg-panel/90 p-4 shadow-2xl shadow-black/50 backdrop-blur-xl sm:p-6">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-28 -top-32 h-72 w-72 rounded-full bg-teal-400/10 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-36 -left-28 h-72 w-72 rounded-full bg-indigo-500/10 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-8 top-0 h-px bg-linear-to-r from-transparent via-teal-200/40 to-transparent"
-          />
-
-          <div className="relative">
+        <div className="sheet-shadow relative overflow-hidden rounded-[4px] border border-ink/85 border-l-4 border-l-accent bg-paper-light">
+          <div className="p-4 sm:p-6">
             {/* Display: expression field + result */}
             <div
               data-invalid={expressionInvalid || undefined}
-              className={`rounded-2xl border bg-black/30 p-4 transition-colors sm:p-5 ${
-                expressionInvalid
-                  ? 'border-rose-300/40 focus-within:border-rose-300/60 focus-within:ring-2 focus-within:ring-rose-300/20'
-                  : 'border-white/10 focus-within:border-teal-300/50 focus-within:ring-2 focus-within:ring-teal-300/25'
+              className={`rounded-[2px] border bg-paper p-2.5 transition-colors sm:p-5 ${
+                expressionInvalid ? 'border-danger/70' : 'border-ink/25 focus-within:border-ink/60'
               }`}
             >
               <ExpressionInput
@@ -229,7 +214,7 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
                 invalid={expressionInvalid}
                 errorAlertId={hasError ? CALCULATION_ERROR_ID : undefined}
               />
-              <div className="mt-4 border-t border-white/[0.08] pt-4">
+              <div className="mt-2.5 border-t-2 border-ink pt-2.5 sm:mt-4 sm:pt-4">
                 <ResultDisplay
                   status={status}
                   result={result}
@@ -240,7 +225,7 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
             </div>
 
             {/* Keypad */}
-            <div className="mt-4">
+            <div className="mt-3 sm:mt-5">
               <Keypad
                 onInsert={handleInsert}
                 onBackspace={handleBackspace}
@@ -251,19 +236,19 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
               />
             </div>
 
-            <p className="mt-4 flex items-start gap-2 text-[12px] leading-relaxed text-slate-400">
-              <CheckCircleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-300" />
+            <p className="mt-3.5 flex items-start gap-2 font-sans text-[12px] leading-relaxed text-ink-soft sm:mt-4">
+              <CheckCircleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
               <span>
-                Syntax is checked in your browser as you type — fix any highlighted error to enable
-                calculation. The Go API does the math. Press <Kbd>Enter</Kbd> or <Kbd>=</Kbd> to calculate;{' '}
-                <span className="text-slate-300">Clear</span> resets everything.
+                Syntax is checked as you type. Fix errors to enable Calculate; the Go API does the math. Press{' '}
+                <Kbd>Enter</Kbd> or <Kbd>=</Kbd>; <span className="font-medium text-ink">Clear</span> resets the
+                field.
               </span>
             </p>
           </div>
         </div>
       </section>
 
-      <aside aria-label="Examples and help" className="flex min-w-0 flex-col gap-5">
+      <aside aria-label="Examples and help" className="flex min-w-0 flex-col gap-8">
         <ExampleExpressions examples={EXAMPLE_EXPRESSIONS} onSelect={handleExample} />
         <CalculatorHelp />
       </aside>
