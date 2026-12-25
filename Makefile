@@ -1,7 +1,7 @@
 SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev-backend dev-frontend test test-backend test-backend-race test-backend-shuffle test-frontend typecheck build build-backend build-frontend
+.PHONY: help install dev-backend dev-frontend test test-backend test-backend-race test-backend-shuffle test-frontend coverage coverage-backend coverage-frontend typecheck build build-backend build-frontend
 
 help: ## Show available commands
 	@printf 'Calculator workspace commands:\n\n'
@@ -13,6 +13,9 @@ help: ## Show available commands
 	@printf '  make test-backend-race     Run Go tests with the race detector\n'
 	@printf '  make test-backend-shuffle  Run Go tests in randomized order\n'
 	@printf '  make test-frontend         Run Vitest tests\n'
+	@printf '  make coverage              Generate backend and frontend coverage reports under docs/coverage/\n'
+	@printf '  make coverage-backend      Generate Go coverage report under docs/coverage/backend/\n'
+	@printf '  make coverage-frontend     Generate Vitest coverage report under docs/coverage/frontend/\n'
 	@printf '  make typecheck             Type-check the frontend with tsc -b\n'
 	@printf '  make build                 Build the backend binary and the frontend bundle\n'
 	@printf '  make build-backend         Build backend/bin/server\n'
@@ -43,6 +46,22 @@ test-backend-shuffle: ## Run Go tests in randomized order
 
 test-frontend: ## Run frontend tests once
 	cd frontend && npm test
+
+coverage: coverage-backend coverage-frontend ## Generate backend and frontend coverage reports
+
+coverage-backend: ## Generate the Go coverage report under docs/coverage/backend
+	@mkdir -p docs/coverage/backend
+	cd backend && go test -count=1 -coverprofile=coverage.out ./... > ../docs/coverage/backend/coverage.txt
+	cd backend && go tool cover -func=coverage.out >> ../docs/coverage/backend/coverage.txt
+	cd backend && go tool cover -html=coverage.out -o ../docs/coverage/backend/index.html
+	cd backend && rm -f coverage.out
+	@cat docs/coverage/backend/coverage.txt
+
+coverage-frontend: ## Generate the frontend coverage report under docs/coverage/frontend
+	@mkdir -p docs/coverage/frontend
+	cd frontend && npm run test:coverage > ../docs/coverage/frontend-coverage.tmp 2>&1
+	@mv docs/coverage/frontend-coverage.tmp docs/coverage/frontend/coverage.txt
+	@cat docs/coverage/frontend/coverage.txt
 
 typecheck: ## Type-check the frontend
 	cd frontend && npm run typecheck

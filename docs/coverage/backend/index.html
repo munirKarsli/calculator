@@ -1,0 +1,2724 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>server: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/munirkarsli/calculator/backend/cmd/server/main.go (73.3%)</option>
+				
+				<option value="file1">github.com/munirkarsli/calculator/backend/cmd/server/server.go (91.7%)</option>
+				
+				<option value="file2">github.com/munirkarsli/calculator/backend/internal/auth/auth.go (100.0%)</option>
+				
+				<option value="file3">github.com/munirkarsli/calculator/backend/internal/calculator/ast.go (100.0%)</option>
+				
+				<option value="file4">github.com/munirkarsli/calculator/backend/internal/calculator/calculator.go (100.0%)</option>
+				
+				<option value="file5">github.com/munirkarsli/calculator/backend/internal/calculator/errors.go (100.0%)</option>
+				
+				<option value="file6">github.com/munirkarsli/calculator/backend/internal/calculator/eval.go (98.5%)</option>
+				
+				<option value="file7">github.com/munirkarsli/calculator/backend/internal/calculator/normalize.go (100.0%)</option>
+				
+				<option value="file8">github.com/munirkarsli/calculator/backend/internal/calculator/parser.go (100.0%)</option>
+				
+				<option value="file9">github.com/munirkarsli/calculator/backend/internal/calculator/precision.go (98.0%)</option>
+				
+				<option value="file10">github.com/munirkarsli/calculator/backend/internal/calculator/token.go (97.4%)</option>
+				
+				<option value="file11">github.com/munirkarsli/calculator/backend/internal/config/config.go (100.0%)</option>
+				
+				<option value="file12">github.com/munirkarsli/calculator/backend/internal/httpapi/calculate.go (100.0%)</option>
+				
+				<option value="file13">github.com/munirkarsli/calculator/backend/internal/httpapi/handlers.go (100.0%)</option>
+				
+				<option value="file14">github.com/munirkarsli/calculator/backend/internal/httpapi/middleware.go (100.0%)</option>
+				
+				<option value="file15">github.com/munirkarsli/calculator/backend/internal/httpapi/router.go (100.0%)</option>
+				
+				<option value="file16">github.com/munirkarsli/calculator/backend/internal/httpjson/httpjson.go (100.0%)</option>
+				
+				<option value="file17">github.com/munirkarsli/calculator/backend/internal/ratelimit/limiter.go (100.0%)</option>
+				
+				<option value="file18">github.com/munirkarsli/calculator/backend/internal/ratelimit/middleware.go (100.0%)</option>
+				
+				<option value="file19">github.com/munirkarsli/calculator/backend/internal/resultcache/resultcache.go (100.0%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">// Command server starts the calculator HTTP API.
+package main
+
+import (
+        "fmt"
+        "log/slog"
+        "net"
+        "os"
+        "os/signal"
+        "syscall"
+
+        "github.com/munirkarsli/calculator/backend/internal/config"
+)
+
+func main() {
+        <span class="cov0" title="0">if err := run(); err != nil </span>{
+                <span class="cov0" title="0">slog.Error("server exited with error", "error", err)
+                os.Exit(1)
+</span>        }
+}
+
+// run loads configuration, binds the listener, registers OS signal handling,
+// and serves requests until a termination signal arrives or the server fails.
+// The API key is never logged.
+func run() error {
+        <span class="cov8" title="1">cfg, err := config.Load()
+        if err != nil </span>{
+                <span class="cov8" title="1">return fmt.Errorf("load config: %w", err)
+</span>        }
+
+        <span class="cov8" title="1">logger := slog.New(slog.NewTextHandler(os.Stdout, &amp;slog.HandlerOptions{Level: slog.LevelInfo}))
+        slog.SetDefault(logger)
+</span>
+        // Register signal handling before binding so a signal arriving during
+        // startup is queued for serve instead of terminating the process abruptly.
+        <span class="cov8" title="1">sigCh := make(chan os.Signal, 1)
+        signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+        defer signal.Stop(sigCh)
+</span>
+        // Bind before serving so a port conflict fails fast and the "listening"
+        // log line is only emitted once the socket is open.
+        <span class="cov8" title="1">ln, err := net.Listen("tcp", cfg.Addr())
+        if err != nil </span>{
+                <span class="cov8" title="1">return fmt.Errorf("listen on %s: %w", cfg.Addr(), err)
+</span>        }
+
+        <span class="cov0" title="0">return serve(cfg, logger, ln, sigCh)</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package main
+
+import (
+        "context"
+        "errors"
+        "fmt"
+        "log/slog"
+        "net"
+        "net/http"
+        "os"
+        "os/signal"
+        "time"
+
+        "github.com/munirkarsli/calculator/backend/internal/config"
+        "github.com/munirkarsli/calculator/backend/internal/httpapi"
+        "github.com/munirkarsli/calculator/backend/internal/ratelimit"
+        "github.com/munirkarsli/calculator/backend/internal/resultcache"
+)
+
+// shutdownTimeout bounds how long in-flight requests may take to finish after
+// a termination signal.
+const shutdownTimeout = 10 * time.Second
+
+// newServer builds the HTTP server for cfg: the router with the configured API
+// key, per-client-IP rate limiter, in-memory result cache (fixed 5-minute TTL),
+// CORS origins, and logger, plus the production read/write/idle timeouts.
+func newServer(cfg config.Config, logger *slog.Logger) *http.Server {
+        <span class="cov8" title="1">return &amp;http.Server{
+                Addr: cfg.Addr(),
+                Handler: httpapi.NewRouter(httpapi.Options{
+                        APIKey:         cfg.APIKey,
+                        Limiter:        ratelimit.New(cfg.RateLimitRequests, cfg.RateLimitInterval),
+                        Cache:          resultcache.New(resultcache.DefaultTTL),
+                        AllowedOrigins: cfg.CORSAllowedOrigins,
+                        Logger:         logger,
+                }),
+                ReadHeaderTimeout: 5 * time.Second,
+                ReadTimeout:       10 * time.Second,
+                WriteTimeout:      15 * time.Second,
+                IdleTimeout:       60 * time.Second,
+</span>        }
+}
+
+// serve starts a server built for cfg on ln and blocks until sigCh receives a
+// termination signal or the server fails.
+//
+// On a signal it stops relaying signals to sigCh (so a second signal takes the
+// default action and can terminate a hung process immediately), gracefully
+// drains in-flight requests within shutdownTimeout, and returns nil once
+// shutdown completes. The listener must already be bound; run logs the
+// listening address here, after the socket is open.
+func serve(cfg config.Config, logger *slog.Logger, ln net.Listener, sigCh chan os.Signal) error {
+        <span class="cov8" title="1">srv := newServer(cfg, logger)
+</span>
+        <span class="cov8" title="1">logger.Info("server listening",
+                "addr", ln.Addr().String(),
+                "rate_limit_requests", cfg.RateLimitRequests,
+                "rate_limit_interval", cfg.RateLimitInterval.String(),
+                "cors_allowed_origins", cfg.CORSAllowedOrigins,
+        )
+</span>
+        <span class="cov8" title="1">errCh := make(chan error, 1)
+        go func() </span>{
+                <span class="cov8" title="1">errCh &lt;- srv.Serve(ln)
+</span>        }()
+
+        <span class="cov8" title="1">select </span>{
+        case err := &lt;-errCh:
+                <span class="cov8" title="1">if err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) </span>{
+                        <span class="cov8" title="1">return fmt.Errorf("serve on %s: %w", cfg.Addr(), err)
+</span>                }
+                <span class="cov0" title="0">return nil</span>
+        case sig := &lt;-sigCh:
+                // Restore default signal handling so a second signal terminates the
+                // process immediately if graceful shutdown hangs.
+                <span class="cov8" title="1">signal.Stop(sigCh)
+                logger.Info("shutdown signal received", "signal", sig.String())</span>
+        }
+
+        <span class="cov8" title="1">if err := shutdownServer(srv, errCh, shutdownTimeout); err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov8" title="1">logger.Info("server stopped")
+        return nil</span>
+}
+
+// shutdownServer gracefully stops srv, waiting at most timeout for active
+// requests to finish, and then reports any error from the serve goroutine. The
+// errCh channel must be the one fed by the goroutine running srv.Serve. If the
+// graceful timeout elapses, the server is forcibly closed and the timeout
+// error is returned.
+func shutdownServer(srv *http.Server, errCh &lt;-chan error, timeout time.Duration) error {
+        <span class="cov8" title="1">ctx, cancel := context.WithTimeout(context.Background(), timeout)
+        defer cancel()
+</span>
+        <span class="cov8" title="1">if err := srv.Shutdown(ctx); err != nil </span>{
+                <span class="cov8" title="1">_ = srv.Close()
+                return fmt.Errorf("graceful shutdown: %w", err)
+</span>        }
+        <span class="cov8" title="1">if err := &lt;-errCh; err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) </span>{
+                <span class="cov8" title="1">return fmt.Errorf("serve on %s: %w", srv.Addr, err)
+</span>        }
+        <span class="cov8" title="1">return nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">// Package auth provides API key authentication middleware for the HTTP API.
+package auth
+
+import (
+        "crypto/sha256"
+        "crypto/subtle"
+        "net/http"
+
+        "github.com/munirkarsli/calculator/backend/internal/httpjson"
+)
+
+// HeaderName is the request header that carries the API key.
+const HeaderName = "X-API-Key"
+
+// Unauthorized error details. The code and message are identical for missing
+// and invalid keys so responses do not reveal which case occurred.
+const (
+        UnauthorizedCode    = "unauthorized"
+        UnauthorizedMessage = "Missing or invalid API key"
+)
+
+// Middleware returns middleware that authenticates requests against apiKey
+// using the X-API-Key header. On success it calls next unchanged; on failure
+// the request receives the shared 401 response and next is not called.
+//
+// Keys are compared as SHA-256 digests with subtle.ConstantTimeCompare so
+// neither the contents nor the length of the configured key leak through
+// timing. An empty configured key fails closed and rejects every request.
+//
+// The middleware intentionally stores nothing in the request context: no
+// handler or limiter consumes the presented key, so the only trust boundary is
+// the function call itself. Callers that later need the authenticated identity
+// can add a narrowly scoped context value at that point.
+func Middleware(apiKey string) func(http.Handler) http.Handler {
+        <span class="cov8" title="1">expected := sha256.Sum256([]byte(apiKey))
+        configured := apiKey != ""
+</span>
+        <span class="cov8" title="1">return func(next http.Handler) http.Handler </span>{
+                <span class="cov8" title="1">return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) </span>{
+                        <span class="cov8" title="1">presented := r.Header.Get(HeaderName)
+                        got := sha256.Sum256([]byte(presented))
+</span>                        // The comparison always runs, even for an empty header, so the
+                        // work done does not depend on which failure case occurred.
+                        <span class="cov8" title="1">match := subtle.ConstantTimeCompare(expected[:], got[:]) == 1
+                        if !configured || presented == "" || !match </span>{
+                                <span class="cov8" title="1">httpjson.WriteError(w, http.StatusUnauthorized, UnauthorizedCode, UnauthorizedMessage)
+                                return
+</span>                        }
+                        <span class="cov8" title="1">next.ServeHTTP(w, r)</span>
+                })
+        }
+}
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">package calculator
+
+// node is implemented by every AST node. The interface is sealed to this
+// package; the evaluator switches over the concrete node types.
+type node interface {
+        node()
+}
+
+// binaryOp is an infix arithmetic operator.
+type binaryOp int
+
+const (
+        opAdd binaryOp = iota
+        opSub
+        opMul
+        opDiv
+        opPow
+)
+
+// String returns the operator symbol.
+func (op binaryOp) String() string {
+        <span class="cov8" title="1">switch op </span>{
+        case opAdd:
+                <span class="cov8" title="1">return "+"</span>
+        case opSub:
+                <span class="cov8" title="1">return "-"</span>
+        case opMul:
+                <span class="cov8" title="1">return "*"</span>
+        case opDiv:
+                <span class="cov8" title="1">return "/"</span>
+        case opPow:
+                <span class="cov8" title="1">return "^"</span>
+        default:
+                <span class="cov8" title="1">return "?"</span>
+        }
+}
+
+// numberNode is a numeric literal. value is already validated as finite by the
+// tokenizer; pos is the 1-based rune position of its first digit or point.
+type numberNode struct {
+        value float64
+        pos   int
+}
+
+// unaryNode is a unary minus applied to operand. pos is the '-' position.
+type unaryNode struct {
+        operand node
+        pos     int
+}
+
+// percentNode divides its operand by 100. pos is the '%' position.
+type percentNode struct {
+        operand node
+        pos     int
+}
+
+// sqrtNode is the square root of operand. pos is the 1-based rune position of
+// the 'sqrt' identifier, which is the position reported for domain errors.
+type sqrtNode struct {
+        operand node
+        pos     int
+}
+
+// binaryNode joins two operands with an infix operator. pos is the operator
+// position, used for runtime error reporting.
+type binaryNode struct {
+        op    binaryOp
+        left  node
+        right node
+        pos   int
+}
+
+func (*numberNode) node()  {<span class="cov0" title="0"></span>}
+func (*unaryNode) node()   {<span class="cov0" title="0"></span>}
+func (*percentNode) node() {<span class="cov0" title="0"></span>}
+func (*sqrtNode) node()    {<span class="cov0" title="0"></span>}
+func (*binaryNode) node()  {<span class="cov0" title="0"></span>}
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package calculator
+
+// Compiled is a syntax-checked expression ready to evaluate. It is immutable
+// after Compile, so a single Compiled may be evaluated repeatedly and
+// concurrently.
+type Compiled struct {
+        root node
+}
+
+// Compile tokenizes and parses expression without evaluating it. It reports
+// lexical and syntax errors as *Error (code invalid_expression, except
+// numeric_overflow for a numeric literal outside float64), using the same
+// positions as Evaluate.
+//
+// Expressions that are syntactically valid but mathematically invalid (for
+// example "1 / 0", "sqrt(-4)", or "10 ^ 309") compile successfully; their
+// errors are reported by Evaluate, not by Compile. Callers that want to reject
+// malformed input before doing other work (such as a cache lookup) can Compile
+// first and Evaluate the same Compiled afterwards, avoiding a second parse with
+// identical results to Evaluate.
+//
+// Compile is a pure function and safe for concurrent use.
+func Compile(expression string) (*Compiled, error) {
+        <span class="cov8" title="1">tokens, err := tokenize(expression)
+        if err != nil </span>{
+                <span class="cov8" title="1">return nil, err
+</span>        }
+
+        <span class="cov8" title="1">ast, err := parse(tokens)
+        if err != nil </span>{
+                <span class="cov8" title="1">return nil, err
+</span>        }
+
+        <span class="cov8" title="1">return &amp;Compiled{root: ast}, nil</span>
+}
+
+// Evaluate evaluates the compiled expression.
+//
+// On success it returns a finite float64. Negative zero is normalized to +0,
+// so callers never observe a signed zero from expressions such as "-0" or
+// "0 * -1". Every failure on compiled input is a *Error (see Error and the
+// Code* constants); Evaluate returns 0 alongside the error and never returns
+// NaN or ±Inf. A nil *Compiled or one with no parsed expression reports
+// invalid_expression instead of panicking.
+//
+// Evaluate does not mutate the receiver and is safe for concurrent use.
+func (c *Compiled) Evaluate() (float64, error) {
+        <span class="cov8" title="1">if c == nil || c.root == nil </span>{
+                <span class="cov8" title="1">return 0, newError(CodeInvalidExpression, "Invalid expression", 0)
+</span>        }
+
+        <span class="cov8" title="1">result, err := evaluate(c.root)
+        if err != nil </span>{
+                <span class="cov8" title="1">return 0, err
+</span>        }
+
+        <span class="cov8" title="1">if result == 0 </span>{
+                // Normalize IEEE 754 negative zero to +0 (the comparison is true for
+                // -0, and assigning the untyped constant 0 yields positive zero).
+                <span class="cov8" title="1">result = 0
+</span>        }
+        <span class="cov8" title="1">return result, nil</span>
+}
+
+// Evaluate tokenizes, parses, and evaluates an arithmetic expression.
+//
+// It is equivalent to Compile(expression) followed by (*Compiled).Evaluate() and
+// preserves that contract exactly: on success it returns a finite float64 with
+// negative zero normalized to +0; every failure on client input is a *Error
+// (see Error and the Code* constants); Evaluate never returns NaN or ±Inf and
+// never panics on malformed input.
+//
+// Evaluate is a pure function: it holds no state and is safe for concurrent
+// use. Callers that need to validate syntax before other work (such as a cache
+// lookup) should use Compile and Compiled.Evaluate directly.
+func Evaluate(expression string) (float64, error) {
+        <span class="cov8" title="1">compiled, err := Compile(expression)
+        if err != nil </span>{
+                <span class="cov8" title="1">return 0, err
+</span>        }
+        <span class="cov8" title="1">return compiled.Evaluate()</span>
+}
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">package calculator
+
+import "fmt"
+
+// Error codes returned in Error.Code. They are stable identifiers intended for
+// callers such as API handlers, which map them to transport-level responses.
+const (
+        // CodeInvalidExpression reports malformed input: an invalid character or
+        // number, a syntax error, an unknown identifier, or an incomplete
+        // expression.
+        CodeInvalidExpression = "invalid_expression"
+        // CodeDivisionByZero reports division by zero, including zero raised to a
+        // negative power.
+        CodeDivisionByZero = "division_by_zero"
+        // CodeDomainError reports a mathematical operation outside the engine's
+        // real-valued domain, such as the square root of a negative value, a
+        // negative base with a non-integer exponent (odd roots of negative numbers
+        // are not supported), or any other non-real result.
+        CodeDomainError = "domain_error"
+        // CodeNumericOverflow reports a numeric literal or an intermediate result
+        // that cannot be represented as a finite float64.
+        CodeNumericOverflow = "numeric_overflow"
+        // CodeInexactResult reports an integer literal or integer arithmetic result
+        // in the exact-integer range (|value| &lt; 1e21) whose exact value cannot be
+        // represented in float64, such as 9007199254740992 + 1 (2^53 + 1). The
+        // engine returns an explicit error instead of a silently rounded integer.
+        CodeInexactResult = "inexact_result"
+)
+
+// Error is a client-facing calculation error.
+//
+// Code is one of the Code* constants. Message is a human-readable description
+// with no internal details. Position is the 1-based rune position in the input
+// expression where the problem was detected, or 0 when the problem is not tied
+// to a position (for example, an empty expression).
+type Error struct {
+        Code     string `json:"code"`
+        Message  string `json:"message"`
+        Position int    `json:"position,omitempty"`
+}
+
+// Error implements the error interface. It returns Message, followed by
+// " at position N" when Position is positive.
+func (e *Error) Error() string {
+        <span class="cov8" title="1">if e == nil </span>{
+                <span class="cov8" title="1">return "&lt;nil&gt;"
+</span>        }
+        <span class="cov8" title="1">if e.Position &gt; 0 </span>{
+                <span class="cov8" title="1">return fmt.Sprintf("%s at position %d", e.Message, e.Position)
+</span>        }
+        <span class="cov8" title="1">return e.Message</span>
+}
+
+// newError builds a positional client error. position is a 1-based rune
+// position, or 0 when the error is not tied to a position.
+func newError(code, message string, position int) *Error {
+        <span class="cov8" title="1">return &amp;Error{Code: code, Message: message, Position: position}
+</span>}
+</pre>
+		
+		<pre class="file" id="file6" style="display: none">package calculator
+
+import "math"
+
+// evaluate walks an expression AST and returns its finite float64 value or a
+// *Error. Evaluation is eager and left to right; the first error encountered
+// wins. All non-finite outcomes are mapped to domain_error (NaN) or
+// numeric_overflow (±Inf) before being returned.
+func evaluate(n node) (float64, error) {
+        <span class="cov8" title="1">switch n := n.(type) </span>{
+        case *numberNode:
+                // The tokenizer guarantees literal values are finite.
+                <span class="cov8" title="1">return n.value, nil</span>
+
+        case *unaryNode:
+                <span class="cov8" title="1">value, err := evaluate(n.operand)
+                if err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">return finiteResult(-value, n.pos)</span>
+
+        case *percentNode:
+                <span class="cov8" title="1">value, err := evaluate(n.operand)
+                if err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">result, err := finiteResult(value/100, n.pos)
+                if err != nil </span>{
+                        <span class="cov0" title="0">return 0, err
+</span>                }
+                <span class="cov8" title="1">if err := guardIntegerPercent(value, result, n.pos); err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">return result, nil</span>
+
+        case *sqrtNode:
+                <span class="cov8" title="1">value, err := evaluate(n.operand)
+                if err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">if value &lt; 0 </span>{
+                        <span class="cov8" title="1">return 0, newError(CodeDomainError, "Square root of a negative number", n.pos)
+</span>                }
+                <span class="cov8" title="1">return finiteResult(math.Sqrt(value), n.pos)</span>
+
+        case *binaryNode:
+                <span class="cov8" title="1">left, err := evaluate(n.left)
+                if err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">right, err := evaluate(n.right)
+                if err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">return evaluateBinary(n.op, left, right, n.pos)</span>
+
+        default:
+                // Unreachable for trees built by parse; kept so evaluate never panics
+                // on a foreign node implementation.
+                <span class="cov8" title="1">return 0, newError(CodeInvalidExpression, "Invalid expression", 0)</span>
+        }
+}
+
+// evaluateBinary applies an infix operator to two finite operands. pos is the
+// operator position reported on error.
+func evaluateBinary(op binaryOp, left, right float64, pos int) (float64, error) {
+        <span class="cov8" title="1">switch op </span>{
+        case opAdd:
+                <span class="cov8" title="1">result, err := finiteResult(left+right, pos)
+                if err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">if err := guardIntegerSum(left, right, result, pos); err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">return result, nil</span>
+        case opSub:
+                <span class="cov8" title="1">result, err := finiteResult(left-right, pos)
+                if err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">if err := guardIntegerSum(left, -right, result, pos); err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">return result, nil</span>
+        case opMul:
+                <span class="cov8" title="1">result, err := finiteResult(left*right, pos)
+                if err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">if err := guardIntegerProduct(left, right, result, pos); err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">return result, nil</span>
+        case opDiv:
+                <span class="cov8" title="1">if right == 0 </span>{
+                        <span class="cov8" title="1">return 0, newError(CodeDivisionByZero, "Division by zero", pos)
+</span>                }
+                <span class="cov8" title="1">result, err := finiteResult(left/right, pos)
+                if err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">if err := guardIntegerQuotient(left, right, result, pos); err != nil </span>{
+                        <span class="cov8" title="1">return 0, err
+</span>                }
+                <span class="cov8" title="1">return result, nil</span>
+        case opPow:
+                <span class="cov8" title="1">return evaluatePower(left, right, pos)</span>
+        default:
+                <span class="cov8" title="1">return 0, newError(CodeInvalidExpression, "Invalid expression", pos)</span>
+        }
+}
+
+// evaluatePower computes left^right with the language's real-number rules:
+//
+//   - Zero raised to a negative power is division by zero. This is checked
+//     before math.Pow so 0^-1 and 0^-0.5 report division_by_zero rather than
+//     overflowing to +Inf.
+//   - A negative base requires an integer-valued exponent; (-2)^3 = -8 is
+//     allowed, while (-2)^0.5 and (-8)^(1/3) are domain errors. Odd roots of
+//     negative numbers are real but intentionally unsupported here because
+//     math.Pow only accepts integer exponents for negative bases.
+//   - 0^0 is 1, as defined by math.Pow and the language contract.
+//   - Any remaining NaN or ±Inf from math.Pow is mapped by finiteResult.
+func evaluatePower(base, exponent float64, pos int) (float64, error) {
+        <span class="cov8" title="1">if base == 0 &amp;&amp; exponent &lt; 0 </span>{
+                <span class="cov8" title="1">return 0, newError(CodeDivisionByZero, "Division by zero: zero raised to a negative power", pos)
+</span>        }
+        <span class="cov8" title="1">if base &lt; 0 &amp;&amp; exponent != math.Trunc(exponent) </span>{
+                <span class="cov8" title="1">return 0, newError(CodeDomainError, "Negative base requires an integer exponent", pos)
+</span>        }
+        <span class="cov8" title="1">return finiteResult(math.Pow(base, exponent), pos)</span>
+}
+
+// finiteResult converts a non-finite arithmetic result into a client error:
+// NaN becomes a domain error and ±Inf a numeric overflow. Finite values,
+// including negative zero, pass through unchanged. pos is the position of the
+// operator that produced the value.
+func finiteResult(value float64, pos int) (float64, error) {
+        <span class="cov8" title="1">switch </span>{
+        case math.IsNaN(value):
+                <span class="cov8" title="1">return 0, newError(CodeDomainError, "Result is not a real number", pos)</span>
+        case math.IsInf(value, 0):
+                <span class="cov8" title="1">return 0, newError(CodeNumericOverflow, "Numeric overflow", pos)</span>
+        default:
+                <span class="cov8" title="1">return value, nil</span>
+        }
+}
+</pre>
+		
+		<pre class="file" id="file7" style="display: none">package calculator
+
+import (
+        "math"
+        "strconv"
+)
+
+// NormalizeResult removes binary floating-point noise from a finite result.
+// Non-integer values are rounded to 15 significant decimal digits (0.1+0.2 →
+// 0.3, (3*3%)+(4*5%) → 0.29, 1/3 → 0.333333333333333). Exact integers with
+// magnitude below 1e21 are returned unchanged so 16-digit and larger integer
+// results (for example 9007199254740992, 9007199254740994, 1234567890123456)
+// keep every digit; rounding those to 15 significant digits would corrupt them.
+// Integer-valued results at or above 1e21 (2^100, 10^308) keep the existing
+// 15-significant-digit scientific approximation.
+//
+// The function is idempotent (a value that is already clean round-trips
+// unchanged), normalizes negative zero to positive zero, and never turns a
+// finite input into NaN or ±Inf. Evaluate intentionally returns the raw finite
+// float64 so the engine remains exact; the HTTP API applies NormalizeResult
+// before caching and writing a result.
+func NormalizeResult(value float64) float64 {
+        <span class="cov8" title="1">if value == 0 </span>{
+                // Also normalizes IEEE 754 negative zero to +0.
+                <span class="cov8" title="1">return 0
+</span>        }
+        <span class="cov8" title="1">if math.Abs(value) &lt; exactIntegerLimit &amp;&amp; isIntegerValue(value) </span>{
+                <span class="cov8" title="1">return value
+</span>        }
+
+        // FormatFloat with 'g' and 15 digits always emits text ParseFloat accepts
+        // for a finite value, so the error is ignored (and there is no unreachable
+        // error branch to exercise).
+        <span class="cov8" title="1">rounded, _ := strconv.ParseFloat(strconv.FormatFloat(value, 'g', 15, 64), 64)
+        return rounded</span>
+}
+</pre>
+		
+		<pre class="file" id="file8" style="display: none">package calculator
+
+import "fmt"
+
+// sqrtName is the only identifier the language recognises: the square root
+// function. Identifiers are matched case-sensitively.
+const sqrtName = "sqrt"
+
+// parse turns a token stream (terminated by tokenEOF) into an expression AST.
+//
+// The grammar, from lowest to highest precedence, is:
+//
+//        expression := term (('+' | '-') term)*
+//        term       := unary (('*' | '/') unary)*
+//        unary      := '-' unary | power
+//        power      := postfix ('^' unary)?
+//        postfix    := primary ('%')*
+//        primary    := NUMBER | '(' expression ')' | 'sqrt' '(' expression ')'
+//
+// The parser performs no arithmetic. Empty input and all syntax errors are
+// reported as *Error values with a 1-based rune position (0 for empty input).
+func parse(tokens []token) (node, error) {
+        <span class="cov8" title="1">p := &amp;parser{tokens: tokens}
+        return p.parseRoot()
+</span>}
+
+// parser is a recursive-descent parser over a token slice that ends in
+// tokenEOF.
+type parser struct {
+        tokens []token
+        pos    int
+}
+
+// peek returns the current token without consuming it.
+func (p *parser) peek() token {
+        <span class="cov8" title="1">return p.tokens[p.pos]
+</span>}
+
+// advance consumes and returns the current token. The parser never calls
+// advance on the EOF token, so pos always indexes a valid token.
+func (p *parser) advance() token {
+        <span class="cov8" title="1">tok := p.tokens[p.pos]
+        p.pos++
+        return tok
+</span>}
+
+// parseRoot parses a complete expression and requires the input to be
+// exhausted after it. An empty token stream is an "Expression is empty" error
+// with position 0.
+func (p *parser) parseRoot() (node, error) {
+        <span class="cov8" title="1">if p.peek().kind == tokenEOF </span>{
+                <span class="cov8" title="1">return nil, newError(CodeInvalidExpression, "Expression is empty", 0)
+</span>        }
+
+        <span class="cov8" title="1">expr, err := p.parseExpression()
+        if err != nil </span>{
+                <span class="cov8" title="1">return nil, err
+</span>        }
+
+        <span class="cov8" title="1">if tok := p.peek(); tok.kind != tokenEOF </span>{
+                <span class="cov8" title="1">return nil, unexpectedTokenError(tok)
+</span>        }
+        <span class="cov8" title="1">return expr, nil</span>
+}
+
+// parseExpression parses additive terms, left-associatively:
+//
+//        expression := term (('+' | '-') term)*
+func (p *parser) parseExpression() (node, error) {
+        <span class="cov8" title="1">left, err := p.parseTerm()
+        if err != nil </span>{
+                <span class="cov8" title="1">return nil, err
+</span>        }
+        <span class="cov8" title="1">for </span>{
+                <span class="cov8" title="1">tok := p.peek()
+                if tok.kind != tokenPlus &amp;&amp; tok.kind != tokenMinus </span>{
+                        <span class="cov8" title="1">return left, nil
+</span>                }
+                <span class="cov8" title="1">p.advance()
+</span>
+                <span class="cov8" title="1">right, err := p.parseTerm()
+                if err != nil </span>{
+                        <span class="cov8" title="1">return nil, err
+</span>                }
+                <span class="cov8" title="1">op := opAdd
+                if tok.kind == tokenMinus </span>{
+                        <span class="cov8" title="1">op = opSub
+</span>                }
+                <span class="cov8" title="1">left = &amp;binaryNode{op: op, left: left, right: right, pos: tok.pos}</span>
+        }
+}
+
+// parseTerm parses multiplicative operands, left-associatively:
+//
+//        term := unary (('*' | '/') unary)*
+func (p *parser) parseTerm() (node, error) {
+        <span class="cov8" title="1">left, err := p.parseUnary()
+        if err != nil </span>{
+                <span class="cov8" title="1">return nil, err
+</span>        }
+        <span class="cov8" title="1">for </span>{
+                <span class="cov8" title="1">tok := p.peek()
+                if tok.kind != tokenStar &amp;&amp; tok.kind != tokenSlash </span>{
+                        <span class="cov8" title="1">return left, nil
+</span>                }
+                <span class="cov8" title="1">p.advance()
+</span>
+                <span class="cov8" title="1">right, err := p.parseUnary()
+                if err != nil </span>{
+                        <span class="cov8" title="1">return nil, err
+</span>                }
+                <span class="cov8" title="1">op := opMul
+                if tok.kind == tokenSlash </span>{
+                        <span class="cov8" title="1">op = opDiv
+</span>                }
+                <span class="cov8" title="1">left = &amp;binaryNode{op: op, left: left, right: right, pos: tok.pos}</span>
+        }
+}
+
+// parseUnary parses a unary-minus chain or a power expression:
+//
+//        unary := '-' unary | power
+//
+// Unary minus binds looser than '^', so -2^2 is -(2^2). Because the right-hand
+// side is itself a unary, chains such as --5 and -2^-2 are accepted.
+func (p *parser) parseUnary() (node, error) {
+        <span class="cov8" title="1">tok := p.peek()
+        if tok.kind != tokenMinus </span>{
+                <span class="cov8" title="1">return p.parsePower()
+</span>        }
+        <span class="cov8" title="1">p.advance()
+</span>
+        <span class="cov8" title="1">operand, err := p.parseUnary()
+        if err != nil </span>{
+                <span class="cov8" title="1">return nil, err
+</span>        }
+        <span class="cov8" title="1">return &amp;unaryNode{operand: operand, pos: tok.pos}, nil</span>
+}
+
+// parsePower parses exponentiation:
+//
+//        power := postfix ('^' unary)?
+//
+// The exponent is parsed as a unary expression, which makes '^' right-
+// associative (2^3^2 is 2^(3^2)) and allows a negated exponent (2^-3).
+func (p *parser) parsePower() (node, error) {
+        <span class="cov8" title="1">base, err := p.parsePostfix()
+        if err != nil </span>{
+                <span class="cov8" title="1">return nil, err
+</span>        }
+        <span class="cov8" title="1">tok := p.peek()
+        if tok.kind != tokenCaret </span>{
+                <span class="cov8" title="1">return base, nil
+</span>        }
+        <span class="cov8" title="1">p.advance()
+</span>
+        <span class="cov8" title="1">exponent, err := p.parseUnary()
+        if err != nil </span>{
+                <span class="cov8" title="1">return nil, err
+</span>        }
+        <span class="cov8" title="1">return &amp;binaryNode{op: opPow, left: base, right: exponent, pos: tok.pos}, nil</span>
+}
+
+// parsePostfix parses a primary followed by zero or more postfix percent
+// operators, applied left to right:
+//
+//        postfix := primary ('%')*
+func (p *parser) parsePostfix() (node, error) {
+        <span class="cov8" title="1">operand, err := p.parsePrimary()
+        if err != nil </span>{
+                <span class="cov8" title="1">return nil, err
+</span>        }
+        <span class="cov8" title="1">for </span>{
+                <span class="cov8" title="1">tok := p.peek()
+                if tok.kind != tokenPercent </span>{
+                        <span class="cov8" title="1">return operand, nil
+</span>                }
+                <span class="cov8" title="1">p.advance()
+                operand = &amp;percentNode{operand: operand, pos: tok.pos}</span>
+        }
+}
+
+// parsePrimary parses a number, a parenthesized expression, or a sqrt call:
+//
+//        primary := NUMBER | '(' expression ')' | 'sqrt' '(' expression ')'
+//
+// An identifier other than "sqrt" is an unknown-function error at the
+// identifier position. A bare 'sqrt' must be followed by '('.
+func (p *parser) parsePrimary() (node, error) {
+        <span class="cov8" title="1">tok := p.peek()
+        switch tok.kind </span>{
+        case tokenNumber:
+                <span class="cov8" title="1">p.advance()
+                return &amp;numberNode{value: tok.value, pos: tok.pos}, nil</span>
+
+        case tokenLParen:
+                <span class="cov8" title="1">p.advance()
+                expr, err := p.parseExpression()
+                if err != nil </span>{
+                        <span class="cov8" title="1">return nil, err
+</span>                }
+                <span class="cov8" title="1">if err := p.expectRParen(); err != nil </span>{
+                        <span class="cov8" title="1">return nil, err
+</span>                }
+                <span class="cov8" title="1">return expr, nil</span>
+
+        case tokenIdent:
+                <span class="cov8" title="1">p.advance()
+                if tok.text != sqrtName </span>{
+                        <span class="cov8" title="1">return nil, newError(CodeInvalidExpression, fmt.Sprintf("Unknown function or identifier '%s'", tok.text), tok.pos)
+</span>                }
+                <span class="cov8" title="1">if next := p.peek(); next.kind != tokenLParen </span>{
+                        <span class="cov8" title="1">return nil, newError(CodeInvalidExpression, "Expected '(' after 'sqrt'", next.pos)
+</span>                }
+                <span class="cov8" title="1">p.advance() // consume '('
+</span>
+                <span class="cov8" title="1">operand, err := p.parseExpression()
+                if err != nil </span>{
+                        <span class="cov8" title="1">return nil, err
+</span>                }
+                <span class="cov8" title="1">if err := p.expectRParen(); err != nil </span>{
+                        <span class="cov8" title="1">return nil, err
+</span>                }
+                <span class="cov8" title="1">return &amp;sqrtNode{operand: operand, pos: tok.pos}, nil</span>
+
+        case tokenEOF:
+                <span class="cov8" title="1">return nil, newError(CodeInvalidExpression, "Unexpected end of expression", tok.pos)</span>
+
+        default:
+                <span class="cov8" title="1">return nil, unexpectedTokenError(tok)</span>
+        }
+}
+
+// expectRParen consumes the closing parenthesis after a parenthesized
+// expression or sqrt argument, or reports "Expected ')'" at the current token
+// (which may be EOF).
+func (p *parser) expectRParen() error {
+        <span class="cov8" title="1">tok := p.peek()
+        if tok.kind != tokenRParen </span>{
+                <span class="cov8" title="1">return newError(CodeInvalidExpression, "Expected ')'", tok.pos)
+</span>        }
+        <span class="cov8" title="1">p.advance()
+        return nil</span>
+}
+
+// unexpectedTokenError reports a token that cannot appear at the current
+// position. It is never called with the EOF token; incomplete expressions
+// report "Unexpected end of expression" instead.
+func unexpectedTokenError(tok token) *Error {
+        <span class="cov8" title="1">return newError(CodeInvalidExpression, fmt.Sprintf("Unexpected token '%s'", tok.text), tok.pos)
+</span>}
+</pre>
+		
+		<pre class="file" id="file9" style="display: none">package calculator
+
+import (
+        "math"
+        "math/big"
+        "strings"
+)
+
+// exactIntegerLimit is the exclusive magnitude below which integer results are
+// expected to be exact and are serialized as full integer digits. JavaScript
+// switches to exponential notation at 1e21, so values at or above that magnitude
+// keep the existing float64/scientific approximation behavior (for example
+// 2^100, 10^308, and 10000000000000000 * 10000000000000000).
+//
+// Within this range, all integers with |n| &lt;= 2^53 are exactly representable;
+// some larger integers are too (for example 2^53+2). Integer arithmetic that
+// would silently produce an inexact result returns CodeInexactResult instead.
+const exactIntegerLimit = 1e21
+
+const (
+        inexactLiteralMessage = "Integer literal is not exactly representable in float64"
+        inexactResultMessage  = "Exact integer result is not representable in float64"
+)
+
+// isIntegerValue reports whether value is a finite integer-valued float64.
+func isIntegerValue(value float64) bool {
+        <span class="cov8" title="1">return !math.IsNaN(value) &amp;&amp; !math.IsInf(value, 0) &amp;&amp; math.Trunc(value) == value
+</span>}
+
+// isGuardedInteger reports whether value is an integer in the exact-integer
+// range used by the precision guards.
+func isGuardedInteger(value float64) bool {
+        <span class="cov8" title="1">return math.Abs(value) &lt; exactIntegerLimit &amp;&amp; isIntegerValue(value)
+</span>}
+
+// checkIntegerLiteralExact rejects integer-valued literals below the
+// exact-integer limit whose exact integer value differs from the parsed float's
+// exact integer value. The comparison uses big.Int rather than shortest-decimal
+// formatting: "9007199254740993" parses as 9007199254740992 and is rejected,
+// "9007199254740992" and "9007199254740994" are accepted, and a large exact
+// literal whose shortest decimal form differs from its exact digits (for
+// example 100000000000000016384) is still accepted. Literals at or above the
+// limit keep the existing large-float approximation behavior, as do literals
+// with a non-zero fractional part.
+func checkIntegerLiteralExact(text string, value float64, pos int) error {
+        <span class="cov8" title="1">if math.Abs(value) &gt;= exactIntegerLimit || !isIntegerValue(value) </span>{
+                <span class="cov8" title="1">return nil
+</span>        }
+        <span class="cov8" title="1">if !literalIsInteger(text) </span>{
+                <span class="cov8" title="1">return nil
+</span>        }
+        <span class="cov8" title="1">literal, ok := new(big.Int).SetString(canonicalIntegerLiteral(text), 10)
+        if !ok </span>{
+                // Unreachable for the scanner's digits-only grammar; fail closed.
+                <span class="cov0" title="0">return newError(CodeInexactResult, inexactLiteralMessage, pos)
+</span>        }
+        <span class="cov8" title="1">exact, _ := new(big.Float).SetPrec(200).SetFloat64(value).Int(nil)
+        if literal.Cmp(exact) != 0 </span>{
+                <span class="cov8" title="1">return newError(CodeInexactResult, inexactLiteralMessage, pos)
+</span>        }
+        <span class="cov8" title="1">return nil</span>
+}
+
+// literalIsInteger reports whether the tokenizer's numeric text denotes an
+// integer (fractional digits absent or all zero). The scanner admits only
+// digits and at most one decimal point.
+func literalIsInteger(text string) bool {
+        <span class="cov8" title="1">dot := strings.IndexByte(text, '.')
+        if dot &lt; 0 </span>{
+                <span class="cov8" title="1">return true
+</span>        }
+        <span class="cov8" title="1">for _, r := range text[dot+1:] </span>{
+                <span class="cov8" title="1">if r != '0' </span>{
+                        <span class="cov8" title="1">return false
+</span>                }
+        }
+        <span class="cov8" title="1">return true</span>
+}
+
+// canonicalIntegerLiteral returns the literal's integer part without leading
+// zeros ("0005.00" -&gt; "5", ".0" -&gt; "0").
+func canonicalIntegerLiteral(text string) string {
+        <span class="cov8" title="1">if dot := strings.IndexByte(text, '.'); dot &gt;= 0 </span>{
+                <span class="cov8" title="1">text = text[:dot]
+</span>        }
+        <span class="cov8" title="1">text = strings.TrimLeft(text, "0")
+        if text == "" </span>{
+                <span class="cov8" title="1">return "0"
+</span>        }
+        <span class="cov8" title="1">return text</span>
+}
+
+// twoSum returns the rounded sum and the exact rounding error: sum + err is
+// exactly a + b for finite inputs.
+func twoSum(a, b float64) (sum, err float64) {
+        <span class="cov8" title="1">sum = a + b
+        bVirtual := sum - a
+        return sum, (a - (sum - bVirtual)) + (b - bVirtual)
+</span>}
+
+// guardIntegerSum rejects an inexact integer addition/subtraction result below
+// the exact-integer limit. For subtraction, callers pass -right.
+func guardIntegerSum(left, right, result float64, pos int) error {
+        <span class="cov8" title="1">if !isGuardedInteger(left) || !isGuardedInteger(right) || math.Abs(result) &gt;= exactIntegerLimit </span>{
+                <span class="cov8" title="1">return nil
+</span>        }
+        <span class="cov8" title="1">if _, errPart := twoSum(left, right); errPart != 0 </span>{
+                <span class="cov8" title="1">return newError(CodeInexactResult, inexactResultMessage, pos)
+</span>        }
+        <span class="cov8" title="1">return nil</span>
+}
+
+// guardIntegerProduct rejects an inexact integer product below the
+// exact-integer limit. math.FMA computes the exact rounding error of the
+// product in one rounding; for integer operands a non-zero error is an integer,
+// so there is no underflow ambiguity.
+func guardIntegerProduct(left, right, result float64, pos int) error {
+        <span class="cov8" title="1">if !isGuardedInteger(left) || !isGuardedInteger(right) || math.Abs(result) &gt;= exactIntegerLimit </span>{
+                <span class="cov8" title="1">return nil
+</span>        }
+        <span class="cov8" title="1">if math.FMA(left, right, -result) != 0 </span>{
+                <span class="cov8" title="1">return newError(CodeInexactResult, inexactResultMessage, pos)
+</span>        }
+        <span class="cov8" title="1">return nil</span>
+}
+
+// guardIntegerQuotient rejects an integer-valued division result below the
+// exact-integer limit that is not the exact quotient of the two integer
+// operands. Non-integer quotients remain float64 approximations (for example
+// 1/3 or 9007199254740992/3).
+func guardIntegerQuotient(left, right, result float64, pos int) error {
+        <span class="cov8" title="1">if !isGuardedInteger(left) || !isGuardedInteger(right) || !isGuardedInteger(result) </span>{
+                <span class="cov8" title="1">return nil
+</span>        }
+        <span class="cov8" title="1">if math.FMA(result, right, -left) != 0 </span>{
+                <span class="cov8" title="1">return newError(CodeInexactResult, inexactResultMessage, pos)
+</span>        }
+        <span class="cov8" title="1">return nil</span>
+}
+
+// guardIntegerPercent rejects an integer-valued percent result below the
+// exact-integer limit that is not exactly value/100. Non-integer percent
+// results remain float64 approximations (for example 1% = 0.01).
+func guardIntegerPercent(value, result float64, pos int) error {
+        <span class="cov8" title="1">if !isGuardedInteger(value) || !isGuardedInteger(result) </span>{
+                <span class="cov8" title="1">return nil
+</span>        }
+        <span class="cov8" title="1">if math.FMA(result, 100, -value) != 0 </span>{
+                <span class="cov8" title="1">return newError(CodeInexactResult, inexactResultMessage, pos)
+</span>        }
+        <span class="cov8" title="1">return nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file10" style="display: none">package calculator
+
+import (
+        "errors"
+        "fmt"
+        "math"
+        "strconv"
+        "unicode"
+)
+
+// tokenKind identifies the lexical category of a token.
+type tokenKind int
+
+const (
+        tokenEOF tokenKind = iota
+        tokenNumber
+        tokenIdent
+        tokenPlus
+        tokenMinus
+        tokenStar
+        tokenSlash
+        tokenCaret
+        tokenPercent
+        tokenLParen
+        tokenRParen
+)
+
+// String returns a readable name for the token kind. It is used in tests and
+// debugging output.
+func (k tokenKind) String() string {
+        <span class="cov8" title="1">switch k </span>{
+        case tokenEOF:
+                <span class="cov8" title="1">return "eof"</span>
+        case tokenNumber:
+                <span class="cov8" title="1">return "number"</span>
+        case tokenIdent:
+                <span class="cov8" title="1">return "identifier"</span>
+        case tokenPlus:
+                <span class="cov8" title="1">return "+"</span>
+        case tokenMinus:
+                <span class="cov8" title="1">return "-"</span>
+        case tokenStar:
+                <span class="cov8" title="1">return "*"</span>
+        case tokenSlash:
+                <span class="cov8" title="1">return "/"</span>
+        case tokenCaret:
+                <span class="cov8" title="1">return "^"</span>
+        case tokenPercent:
+                <span class="cov8" title="1">return "%"</span>
+        case tokenLParen:
+                <span class="cov8" title="1">return "("</span>
+        case tokenRParen:
+                <span class="cov8" title="1">return ")"</span>
+        default:
+                <span class="cov8" title="1">return fmt.Sprintf("tokenKind(%d)", int(k))</span>
+        }
+}
+
+// token is a single lexical element.
+//
+// text is the exact source lexeme, used in error messages. value is populated
+// for numbers only. pos is the 1-based rune position of the token's first
+// rune; for tokenEOF it is the rune count of the input plus one.
+type token struct {
+        kind  tokenKind
+        text  string
+        value float64
+        pos   int
+}
+
+// tokenize converts an expression into a token stream terminated by tokenEOF.
+//
+// Unicode whitespace is skipped. Identifiers are scanned generically (letters,
+// digits, and underscores after the first character); the parser decides which
+// identifiers are meaningful. Numbers are validated with strconv.ParseFloat,
+// so a literal outside the finite float64 range is a numeric_overflow error.
+// All errors returned by tokenize are *Error values.
+func tokenize(input string) ([]token, error) {
+        <span class="cov8" title="1">runes := []rune(input)
+        tokens := make([]token, 0, len(runes)+1)
+</span>
+        <span class="cov8" title="1">for i := 0; i &lt; len(runes); </span>{
+                <span class="cov8" title="1">r := runes[i]
+                if unicode.IsSpace(r) </span>{
+                        <span class="cov8" title="1">i++
+                        continue</span>
+                }
+
+                <span class="cov8" title="1">pos := i + 1
+                switch </span>{
+                case isASCIIDigit(r) || r == '.':
+                        <span class="cov8" title="1">tok, next, err := scanNumber(runes, i)
+                        if err != nil </span>{
+                                <span class="cov8" title="1">return nil, err
+</span>                        }
+                        <span class="cov8" title="1">tokens = append(tokens, tok)
+                        i = next</span>
+                case isIdentStart(r):
+                        <span class="cov8" title="1">start := i
+                        i++
+                        for i &lt; len(runes) &amp;&amp; isIdentPart(runes[i]) </span>{
+                                <span class="cov8" title="1">i++
+</span>                        }
+                        <span class="cov8" title="1">tokens = append(tokens, token{kind: tokenIdent, text: string(runes[start:i]), pos: pos})</span>
+                default:
+                        <span class="cov8" title="1">kind, ok := singleCharToken(r)
+                        if !ok </span>{
+                                <span class="cov8" title="1">return nil, newError(CodeInvalidExpression, fmt.Sprintf("Invalid character %q", r), pos)
+</span>                        }
+                        <span class="cov8" title="1">tokens = append(tokens, token{kind: kind, text: string(r), pos: pos})
+                        i++</span>
+                }
+        }
+
+        <span class="cov8" title="1">tokens = append(tokens, token{kind: tokenEOF, pos: len(runes) + 1})
+        return tokens, nil</span>
+}
+
+// isASCIIDigit reports whether r is an ASCII decimal digit. Only ASCII digits
+// form numeric literals.
+func isASCIIDigit(r rune) bool {
+        <span class="cov8" title="1">return r &gt;= '0' &amp;&amp; r &lt;= '9'
+</span>}
+
+// isIdentStart reports whether r can begin an identifier.
+func isIdentStart(r rune) bool {
+        <span class="cov8" title="1">return unicode.IsLetter(r) || r == '_'
+</span>}
+
+// isIdentPart reports whether r can continue an identifier.
+func isIdentPart(r rune) bool {
+        <span class="cov8" title="1">return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+</span>}
+
+// singleCharToken maps a single-character operator or parenthesis to its token
+// kind. It reports false for any other rune.
+func singleCharToken(r rune) (tokenKind, bool) {
+        <span class="cov8" title="1">switch r </span>{
+        case '+':
+                <span class="cov8" title="1">return tokenPlus, true</span>
+        case '-':
+                <span class="cov8" title="1">return tokenMinus, true</span>
+        case '*':
+                <span class="cov8" title="1">return tokenStar, true</span>
+        case '/':
+                <span class="cov8" title="1">return tokenSlash, true</span>
+        case '^':
+                <span class="cov8" title="1">return tokenCaret, true</span>
+        case '%':
+                <span class="cov8" title="1">return tokenPercent, true</span>
+        case '(':
+                <span class="cov8" title="1">return tokenLParen, true</span>
+        case ')':
+                <span class="cov8" title="1">return tokenRParen, true</span>
+        default:
+                <span class="cov8" title="1">return 0, false</span>
+        }
+}
+
+// scanNumber scans a decimal number starting at start and returns the token
+// plus the index of the first rune after the number.
+//
+// A number is a run of ASCII digits with at most one decimal point; the digits
+// may be absent on one side of the point ("5." and ".5" are valid, "." is not).
+// A second decimal point is reported at the position of that point. Values
+// outside the finite float64 range are numeric_overflow at the number start.
+func scanNumber(runes []rune, start int) (token, int, error) {
+        <span class="cov8" title="1">i := start
+        sawDot := false
+        sawDigit := false
+</span>
+<span class="cov8" title="1">scan:
+        for i &lt; len(runes) </span>{
+                <span class="cov8" title="1">switch r := runes[i]; </span>{
+                case isASCIIDigit(r):
+                        <span class="cov8" title="1">sawDigit = true
+                        i++</span>
+                case r == '.':
+                        <span class="cov8" title="1">if sawDot </span>{
+                                <span class="cov8" title="1">return token{}, 0, newError(CodeInvalidExpression, "Invalid number: multiple decimal points", i+1)
+</span>                        }
+                        <span class="cov8" title="1">sawDot = true
+                        i++</span>
+                default:
+                        <span class="cov8" title="1">break scan</span>
+                }
+        }
+
+        <span class="cov8" title="1">if !sawDigit </span>{
+                <span class="cov8" title="1">return token{}, 0, newError(CodeInvalidExpression, "Invalid number", start+1)
+</span>        }
+
+        <span class="cov8" title="1">text := string(runes[start:i])
+        value, err := strconv.ParseFloat(text, 64)
+        if err != nil </span>{
+                <span class="cov8" title="1">if errors.Is(err, strconv.ErrRange) </span>{
+                        <span class="cov8" title="1">return token{}, 0, newError(CodeNumericOverflow, "Number is out of range for float64", start+1)
+</span>                }
+                // The scanner admits only digits and at most one dot, so a syntax
+                // error should be unreachable. Report it as an invalid number anyway.
+                <span class="cov0" title="0">return token{}, 0, newError(CodeInvalidExpression, "Invalid number", start+1)</span>
+        }
+        <span class="cov8" title="1">if math.IsInf(value, 0) || math.IsNaN(value) </span>{
+                <span class="cov0" title="0">return token{}, 0, newError(CodeNumericOverflow, "Number is out of range for float64", start+1)
+</span>        }
+        <span class="cov8" title="1">if err := checkIntegerLiteralExact(text, value, start+1); err != nil </span>{
+                <span class="cov8" title="1">return token{}, 0, err
+</span>        }
+
+        <span class="cov8" title="1">return token{kind: tokenNumber, text: text, value: value, pos: start + 1}, i, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file11" style="display: none">// Package config loads and validates the backend configuration from
+// environment variables.
+//
+// Only the variables named by the Env* constants are read. Legacy names from
+// earlier milestones (API_KEY, RATE_LIMIT_RPS, RATE_LIMIT_BURST) are
+// deliberately ignored: in particular, API_KEY does not satisfy the required
+// CALCULATOR_API_KEY setting.
+package config
+
+import (
+        "errors"
+        "fmt"
+        "os"
+        "strconv"
+        "strings"
+        "time"
+)
+
+// Environment variable names read by LoadFrom. These are the only names the
+// loader recognizes.
+const (
+        EnvPort               = "PORT"
+        EnvAPIKey             = "CALCULATOR_API_KEY"
+        EnvRateLimitRequests  = "RATE_LIMIT_REQUESTS"
+        EnvRateLimitInterval  = "RATE_LIMIT_INTERVAL"
+        EnvCORSAllowedOrigins = "CORS_ALLOWED_ORIGINS"
+)
+
+// Default values for optional settings.
+const (
+        DefaultPort               = 8080
+        DefaultRateLimitRequests  = 60
+        DefaultRateLimitInterval  = time.Minute
+        DefaultCORSAllowedOrigins = "http://localhost:5173,http://127.0.0.1:5173"
+)
+
+// configHint tells operators where to fix invalid configuration without ever
+// echoing a secret value.
+const configHint = "set it in the environment or in backend/.env (copy backend/.env.example)"
+
+// Config holds the validated server configuration.
+type Config struct {
+        // Port is the TCP port the HTTP server listens on (1-65535).
+        Port int
+        // APIKey is the shared secret required in the X-API-Key header. It is read
+        // only from CALCULATOR_API_KEY, trimmed of surrounding whitespace, has no
+        // default, and is never logged.
+        APIKey string
+        // RateLimitRequests is the token bucket capacity per client key and the
+        // number of requests allowed per RateLimitInterval.
+        RateLimitRequests int
+        // RateLimitInterval is the refill period for RateLimitRequests tokens.
+        RateLimitInterval time.Duration
+        // CORSAllowedOrigins lists the exact origins allowed by CORS, or ["*"]
+        // to allow any origin.
+        CORSAllowedOrigins []string
+}
+
+// LookupFunc resolves an environment variable by name. It matches the
+// signature of os.LookupEnv and lets tests provide a fake environment.
+type LookupFunc func(key string) (value string, ok bool)
+
+// Load reads and validates configuration from the process environment.
+func Load() (Config, error) {
+        <span class="cov8" title="1">return LoadFrom(os.LookupEnv)
+</span>}
+
+// LoadFrom reads and validates configuration using lookup. It does not touch
+// the process environment, so tests can supply a fake lookup.
+//
+// Unset and blank optional variables fall back to their defaults. All
+// validation errors are reported together so a misconfigured deployment can
+// be fixed in one pass; every error names its environment variable and points
+// at backend/.env. CALCULATOR_API_KEY is the only accepted API key variable
+// and has no default.
+func LoadFrom(lookup LookupFunc) (Config, error) {
+        <span class="cov8" title="1">if lookup == nil </span>{
+                <span class="cov8" title="1">lookup = func(string) (string, bool) </span>{ <span class="cov8" title="1">return "", false }</span>
+        }
+
+        <span class="cov8" title="1">cfg := Config{
+                Port:               DefaultPort,
+                RateLimitRequests:  DefaultRateLimitRequests,
+                RateLimitInterval:  DefaultRateLimitInterval,
+                CORSAllowedOrigins: defaultCORSOrigins(),
+</span>        }
+        <span class="cov8" title="1">var errs []error
+</span>
+        <span class="cov8" title="1">if raw, ok := lookup(EnvPort); ok &amp;&amp; strings.TrimSpace(raw) != "" </span>{
+                <span class="cov8" title="1">port, err := strconv.Atoi(strings.TrimSpace(raw))
+                if err != nil || port &lt; 1 || port &gt; 65535 </span>{
+                        <span class="cov8" title="1">errs = append(errs, fmt.Errorf("%s must be an integer between 1 and 65535, got %q; %s", EnvPort, raw, configHint))
+</span>                } else {
+                        <span class="cov8" title="1">cfg.Port = port
+</span>                }
+        }
+
+        <span class="cov8" title="1">if raw, ok := lookup(EnvAPIKey); ok </span>{
+                <span class="cov8" title="1">cfg.APIKey = strings.TrimSpace(raw)
+</span>        }
+        <span class="cov8" title="1">if cfg.APIKey == "" </span>{
+                <span class="cov8" title="1">errs = append(errs, fmt.Errorf("%s is required: %s", EnvAPIKey, configHint))
+</span>        }
+
+        <span class="cov8" title="1">if raw, ok := lookup(EnvRateLimitRequests); ok &amp;&amp; strings.TrimSpace(raw) != "" </span>{
+                <span class="cov8" title="1">requests, err := strconv.Atoi(strings.TrimSpace(raw))
+                if err != nil || requests &lt; 1 </span>{
+                        <span class="cov8" title="1">errs = append(errs, fmt.Errorf("%s must be an integer greater than or equal to 1, got %q; %s", EnvRateLimitRequests, raw, configHint))
+</span>                } else {
+                        <span class="cov8" title="1">cfg.RateLimitRequests = requests
+</span>                }
+        }
+
+        <span class="cov8" title="1">if raw, ok := lookup(EnvRateLimitInterval); ok &amp;&amp; strings.TrimSpace(raw) != "" </span>{
+                <span class="cov8" title="1">interval, err := time.ParseDuration(strings.TrimSpace(raw))
+                if err != nil || interval &lt;= 0 </span>{
+                        <span class="cov8" title="1">errs = append(errs, fmt.Errorf("%s must be a positive Go duration such as 1m, 60s, or 500ms, got %q; %s", EnvRateLimitInterval, raw, configHint))
+</span>                } else {
+                        <span class="cov8" title="1">cfg.RateLimitInterval = interval
+</span>                }
+        }
+
+        <span class="cov8" title="1">if raw, ok := lookup(EnvCORSAllowedOrigins); ok </span>{
+                <span class="cov8" title="1">if origins := parseOrigins(raw); len(origins) &gt; 0 </span>{
+                        <span class="cov8" title="1">cfg.CORSAllowedOrigins = origins
+</span>                }
+        }
+
+        <span class="cov8" title="1">return cfg, errors.Join(errs...)</span>
+}
+
+// Addr returns the listen address for the HTTP server, e.g. ":8080".
+func (c Config) Addr() string {
+        <span class="cov8" title="1">return ":" + strconv.Itoa(c.Port)
+</span>}
+
+// defaultCORSOrigins returns a fresh copy of the default origin list so callers
+// cannot mutate shared state.
+func defaultCORSOrigins() []string {
+        <span class="cov8" title="1">return []string{"http://localhost:5173", "http://127.0.0.1:5173"}
+</span>}
+
+// parseOrigins splits a comma-separated origin list, trimming whitespace,
+// dropping empty entries, and removing duplicates while preserving order.
+func parseOrigins(raw string) []string {
+        <span class="cov8" title="1">var origins []string
+        seen := make(map[string]struct{})
+        for _, part := range strings.Split(raw, ",") </span>{
+                <span class="cov8" title="1">origin := strings.TrimSpace(part)
+                if origin == "" </span>{
+                        <span class="cov8" title="1">continue</span>
+                }
+                <span class="cov8" title="1">if _, dup := seen[origin]; dup </span>{
+                        <span class="cov8" title="1">continue</span>
+                }
+                <span class="cov8" title="1">seen[origin] = struct{}{}
+                origins = append(origins, origin)</span>
+        }
+        <span class="cov8" title="1">return origins</span>
+}
+</pre>
+		
+		<pre class="file" id="file12" style="display: none">package httpapi
+
+import (
+        "bytes"
+        "encoding/json"
+        "errors"
+        "io"
+        "log/slog"
+        "mime"
+        "net/http"
+        "strings"
+
+        "github.com/munirkarsli/calculator/backend/internal/calculator"
+        "github.com/munirkarsli/calculator/backend/internal/httpjson"
+        "github.com/munirkarsli/calculator/backend/internal/resultcache"
+)
+
+// Request limits and request/response error details for POST /api/v1/calculate.
+const (
+        // maxCalculateBodyBytes caps the request body so a single expression cannot
+        // consume unbounded memory or CPU. It is deliberately generous for
+        // hand-written expressions while keeping the endpoint cheap to protect.
+        maxCalculateBodyBytes = 16 &lt;&lt; 10 // 16 KiB
+
+        invalidRequestCode       = "invalid_request"
+        unsupportedMediaTypeCode = "unsupported_media_type"
+        payloadTooLargeCode      = "payload_too_large"
+
+        invalidRequestBodyMessage   = `Request body must be a single JSON object with a string "expression" field`
+        missingExpressionMessage    = `The "expression" field is required`
+        unsupportedMediaTypeMessage = "Content-Type must be application/json"
+        payloadTooLargeMessage      = "Request body is too large"
+)
+
+// calculateRequest is the JSON body accepted by POST /api/v1/calculate. A
+// pointer distinguishes an absent or null field from an empty expression.
+type calculateRequest struct {
+        Expression *string `json:"expression"`
+}
+
+// calculateResponse echoes the submitted expression and returns its result.
+// Cached reports whether the result was served from the in-memory result cache
+// instead of being evaluated for this request; it is always present. Result is
+// normalized to 15 significant digits (see calculator.NormalizeResult) so the
+// JSON number is free of float64 binary noise.
+type calculateResponse struct {
+        Expression string  `json:"expression"`
+        Result     float64 `json:"result"`
+        Cached     bool    `json:"cached"`
+}
+
+// handleCalculate returns the handler for POST /api/v1/calculate, which
+// evaluates a mathematical expression and serves successful results from an
+// in-memory TTL cache.
+//
+// It is registered inside the protected /api/v1 group, so authentication and
+// rate limiting have already run when the returned handler is reached. The
+// request flow is ordered deliberately:
+//
+//  1. Content-Type and JSON request validation (400/413/415); failures are
+//     never cached.
+//  2. calculator.Compile performs lexical and syntax validation (400) before
+//     any cache lookup, so a malformed expression can never be answered from a
+//     cached entry, even if one was stored under that exact string.
+//  3. cache.Get serves a hit as 200 with cached:true and the stored result,
+//     without evaluating (and without a second parse). Hits still required
+//     authentication and consumed rate-limit quota.
+//  4. (*Compiled).Evaluate evaluates a miss; mathematical errors
+//     (division_by_zero, domain_error, numeric_overflow) map to 400 and are
+//     never cached.
+//  5. A successful result is normalized to 15 significant digits with
+//     calculator.NormalizeResult (removing float64 binary noise), then stored
+//     with cache.Set and returned with cached:false.
+//
+// There is no single-flight coordination: concurrent cold requests for the same
+// expression may all miss, evaluate, and report cached:false; only completed
+// results are shared with later requests.
+//
+// Errors returned by the calculator engine are mapped to 400 with their
+// specific code (invalid_expression, division_by_zero, domain_error,
+// numeric_overflow). Only unexpected engine errors become 500 responses, and
+// those are logged through the router's configured logger. cache must not be
+// nil; NewRouter enforces that at construction.
+func handleCalculate(logger *slog.Logger, cache *resultcache.Cache) http.HandlerFunc {
+        <span class="cov8" title="1">if logger == nil </span>{
+                <span class="cov8" title="1">logger = slog.Default()
+</span>        }
+
+        <span class="cov8" title="1">return func(w http.ResponseWriter, r *http.Request) </span>{
+                // Require JSON when a Content-Type is declared. An omitted header is
+                // tolerated so simple clients and tests can post a JSON body without it;
+                // an explicitly different media type is rejected with 415.
+                <span class="cov8" title="1">if !acceptsJSONBody(r.Header.Get("Content-Type")) </span>{
+                        <span class="cov8" title="1">httpjson.WriteError(w, http.StatusUnsupportedMediaType, unsupportedMediaTypeCode, unsupportedMediaTypeMessage)
+                        return
+</span>                }
+
+                <span class="cov8" title="1">req, ok := decodeCalculateRequest(w, r)
+                if !ok </span>{
+                        <span class="cov8" title="1">return
+</span>                }
+                <span class="cov8" title="1">if req.Expression == nil </span>{
+                        <span class="cov8" title="1">httpjson.WriteError(w, http.StatusBadRequest, invalidRequestCode, missingExpressionMessage)
+                        return
+</span>                }
+
+                <span class="cov8" title="1">expression := *req.Expression
+</span>
+                // Syntax validation happens before the cache lookup: invalid syntax
+                // must always be rejected and never served from a cached value.
+                <span class="cov8" title="1">compiled, err := calculator.Compile(expression)
+                if err != nil </span>{
+                        <span class="cov8" title="1">writeCalculatorError(w, logger, err, "compile")
+                        return
+</span>                }
+
+                <span class="cov8" title="1">if result, ok := cache.Get(expression); ok </span>{
+                        <span class="cov8" title="1">httpjson.Write(w, http.StatusOK, calculateResponse{
+                                Expression: expression,
+                                Result:     result,
+                                Cached:     true,
+                        })
+                        return
+</span>                }
+
+                <span class="cov8" title="1">result, err := compiled.Evaluate()
+                if err != nil </span>{
+                        <span class="cov8" title="1">writeCalculatorError(w, logger, err, "evaluation")
+                        return
+</span>                }
+
+                // Round away binary floating-point noise (0.1 + 0.2 →
+                // 0.30000000000000004, (3*3%)+(4*5%) → 0.29000000000000004) so the
+                // result JSON is user friendly. The cache stores the normalized value,
+                // so hits and misses return identical numbers.
+                <span class="cov8" title="1">result = calculator.NormalizeResult(result)
+</span>
+                <span class="cov8" title="1">cache.Set(expression, result)
+                httpjson.Write(w, http.StatusOK, calculateResponse{
+                        Expression: expression,
+                        Result:     result,
+                        Cached:     false,
+                })</span>
+        }
+}
+
+// writeCalculatorError maps a calculator engine error to the response contract:
+// a *calculator.Error becomes a 400 carrying its stable code and message;
+// anything else is a bug, logged without the expression or internals, and
+// returned as a generic 500. stage names the pipeline step for the log entry.
+func writeCalculatorError(w http.ResponseWriter, logger *slog.Logger, err error, stage string) {
+        <span class="cov8" title="1">var calcErr *calculator.Error
+        if errors.As(err, &amp;calcErr) </span>{
+                <span class="cov8" title="1">httpjson.WriteError(w, http.StatusBadRequest, calcErr.Code, calcErr.Error())
+                return
+</span>        }
+        <span class="cov8" title="1">logger.Error("calculate: unexpected "+stage+" error", "error", err)
+        httpjson.WriteError(w, http.StatusInternalServerError, internalErrorCode, internalErrorMessage)</span>
+}
+
+// acceptsJSONBody reports whether a Content-Type header allows a JSON body. An
+// empty header is accepted; any declared media type must be application/json
+// (parameters such as charset are allowed).
+func acceptsJSONBody(contentType string) bool {
+        <span class="cov8" title="1">if strings.TrimSpace(contentType) == "" </span>{
+                <span class="cov8" title="1">return true
+</span>        }
+        <span class="cov8" title="1">mediaType, _, err := mime.ParseMediaType(contentType)
+        return err == nil &amp;&amp; mediaType == "application/json"</span>
+}
+
+// decodeCalculateRequest reads exactly one JSON object from the request body,
+// enforces the body-size limit, and rejects unknown fields. It writes the
+// error response itself and returns ok=false when the request is invalid.
+//
+// The body is fully read (bounded by maxCalculateBodyBytes) before JSON
+// decoding starts. This guarantees that ANY body larger than the cap returns
+// 413 payload_too_large, even when its first bytes are malformed JSON; a
+// streaming decoder would otherwise report the earlier syntax error as 400
+// before reading far enough to notice the size violation.
+func decodeCalculateRequest(w http.ResponseWriter, r *http.Request) (*calculateRequest, bool) {
+        // Fast path: reject a declared oversized body before reading it.
+        <span class="cov8" title="1">if r.ContentLength &gt; maxCalculateBodyBytes </span>{
+                <span class="cov8" title="1">httpjson.WriteError(w, http.StatusRequestEntityTooLarge, payloadTooLargeCode, payloadTooLargeMessage)
+                return nil, false
+</span>        }
+
+        // Bodies with an unknown length (chunked transfer encoding) are bounded by
+        // MaxBytesReader while being read; reading up to limit+1 bytes is enough
+        // for MaxBytesReader to report an oversized body. The cap is 16 KiB, so
+        // buffering the whole request is cheap.
+        <span class="cov8" title="1">body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCalculateBodyBytes))
+        if err != nil </span>{
+                <span class="cov8" title="1">if isMaxBytesError(err) </span>{
+                        <span class="cov8" title="1">httpjson.WriteError(w, http.StatusRequestEntityTooLarge, payloadTooLargeCode, payloadTooLargeMessage)
+                        return nil, false
+</span>                }
+                // The body could not be read (for example the client disconnected).
+                <span class="cov8" title="1">httpjson.WriteError(w, http.StatusBadRequest, invalidRequestCode, invalidRequestBodyMessage)
+                return nil, false</span>
+        }
+
+        <span class="cov8" title="1">dec := json.NewDecoder(bytes.NewReader(body))
+        dec.DisallowUnknownFields()
+</span>
+        <span class="cov8" title="1">var req calculateRequest
+        if err := dec.Decode(&amp;req); err != nil </span>{
+                <span class="cov8" title="1">httpjson.WriteError(w, http.StatusBadRequest, invalidRequestCode, invalidRequestBodyMessage)
+                return nil, false
+</span>        }
+
+        // A second JSON value (or trailing garbage) is not part of the request.
+        // A clean end of input returns io.EOF and is the only acceptable outcome.
+        <span class="cov8" title="1">if err := dec.Decode(&amp;struct{}{}); !errors.Is(err, io.EOF) </span>{
+                <span class="cov8" title="1">httpjson.WriteError(w, http.StatusBadRequest, invalidRequestCode, invalidRequestBodyMessage)
+                return nil, false
+</span>        }
+
+        <span class="cov8" title="1">return &amp;req, true</span>
+}
+
+// isMaxBytesError reports whether err came from http.MaxBytesReader.
+func isMaxBytesError(err error) bool {
+        <span class="cov8" title="1">var maxErr *http.MaxBytesError
+        return errors.As(err, &amp;maxErr)
+</span>}
+</pre>
+		
+		<pre class="file" id="file13" style="display: none">package httpapi
+
+import (
+        "net/http"
+
+        "github.com/munirkarsli/calculator/backend/internal/httpjson"
+)
+
+// healthResponse is the body returned by GET /healthz.
+type healthResponse struct {
+        Status string `json:"status"`
+}
+
+// pingResponse is the body returned by GET /api/v1/ping.
+type pingResponse struct {
+        Message string `json:"message"`
+}
+
+// handleHealth reports that the service is running. It is public and does not
+// touch auth, the rate limiter, or any downstream dependency.
+func handleHealth(w http.ResponseWriter, _ *http.Request) {
+        <span class="cov8" title="1">httpjson.Write(w, http.StatusOK, healthResponse{Status: "ok"})
+</span>}
+
+// handlePing is a protected, rate-limited liveness check that confirms the
+// API key and middleware chain work end to end.
+func handlePing(w http.ResponseWriter, _ *http.Request) {
+        <span class="cov8" title="1">httpjson.Write(w, http.StatusOK, pingResponse{Message: "pong"})
+</span>}
+</pre>
+		
+		<pre class="file" id="file14" style="display: none">package httpapi
+
+import (
+        "log/slog"
+        "net/http"
+        "runtime/debug"
+        "strings"
+        "time"
+
+        chimiddleware "github.com/go-chi/chi/v5/middleware"
+
+        "github.com/munirkarsli/calculator/backend/internal/httpjson"
+)
+
+// CORS policy values. ExposeHeaders makes the rate limit and request metadata
+// readable by cross-origin browser clients; without it, Retry-After on a 429
+// is hidden from fetch(), so the UI cannot show a precise retry hint.
+const (
+        corsAllowMethods  = "GET, POST, OPTIONS"
+        corsAllowHeaders  = "Content-Type, X-API-Key"
+        corsExposeHeaders = "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-Request-Id"
+        corsMaxAge        = "600"
+)
+
+// RequestID assigns each request an ID and echoes it in the X-Request-Id
+// response header. An incoming X-Request-Id is preserved; otherwise chi
+// generates one. The ID is stored in the request context for logging.
+func RequestID(next http.Handler) http.Handler {
+        <span class="cov8" title="1">return chimiddleware.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) </span>{
+                <span class="cov8" title="1">if id := chimiddleware.GetReqID(r.Context()); id != "" </span>{
+                        <span class="cov8" title="1">w.Header().Set(chimiddleware.RequestIDHeader, id)
+</span>                }
+                <span class="cov8" title="1">next.ServeHTTP(w, r)</span>
+        }))
+}
+
+// RequestLogger returns middleware that logs one structured line per request
+// after it has been handled, including the response status and request ID.
+// Only routing metadata is logged: never headers or query strings, so the API
+// key cannot end up in logs.
+func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
+        <span class="cov8" title="1">if logger == nil </span>{
+                <span class="cov8" title="1">logger = slog.Default()
+</span>        }
+        <span class="cov8" title="1">return func(next http.Handler) http.Handler </span>{
+                <span class="cov8" title="1">return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) </span>{
+                        <span class="cov8" title="1">start := time.Now()
+                        rec := &amp;responseRecorder{ResponseWriter: w}
+</span>
+                        <span class="cov8" title="1">next.ServeHTTP(rec, r)
+</span>
+                        <span class="cov8" title="1">status := rec.status
+                        if status == 0 </span>{
+                                <span class="cov8" title="1">status = http.StatusOK
+</span>                        }
+                        <span class="cov8" title="1">logger.Info("http request",
+                                "method", r.Method,
+                                "path", r.URL.Path,
+                                "status", status,
+                                "bytes", rec.bytes,
+                                "duration_ms", time.Since(start).Milliseconds(),
+                                "request_id", chimiddleware.GetReqID(r.Context()),
+                                "remote_addr", r.RemoteAddr,
+                        )</span>
+                })
+        }
+}
+
+// CORS returns middleware that allows cross-origin requests from the given
+// exact origins. A "*" entry allows any origin. The request's Origin is always
+// echoed in Access-Control-Allow-Origin (never "*"), and Vary: Origin is set
+// so caches stay correct.
+//
+// A preflight request (OPTIONS with Origin and Access-Control-Request-Method)
+// from an allowed origin is answered with 204 and the CORS policy headers
+// without reaching auth, rate limiting, or handlers. Allowed actual responses
+// (including 401, 429, 404, 405, and 500) also expose Retry-After and the rate
+// limit headers so browser clients can read them. Requests from other origins
+// are passed through untouched, without CORS headers, so normal routing, auth,
+// and error responses still apply.
+func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
+        <span class="cov8" title="1">allowAll := false
+        allowed := make(map[string]struct{}, len(allowedOrigins))
+        for _, origin := range allowedOrigins </span>{
+                <span class="cov8" title="1">origin = strings.TrimSpace(origin)
+                switch </span>{
+                case origin == "":<span class="cov8" title="1"></span>
+                case origin == "*":
+                        <span class="cov8" title="1">allowAll = true</span>
+                default:
+                        <span class="cov8" title="1">allowed[origin] = struct{}{}</span>
+                }
+        }
+        <span class="cov8" title="1">isAllowed := func(origin string) bool </span>{
+                <span class="cov8" title="1">if origin == "" </span>{
+                        <span class="cov8" title="1">return false
+</span>                }
+                <span class="cov8" title="1">if allowAll </span>{
+                        <span class="cov8" title="1">return true
+</span>                }
+                <span class="cov8" title="1">_, ok := allowed[origin]
+                return ok</span>
+        }
+
+        <span class="cov8" title="1">return func(next http.Handler) http.Handler </span>{
+                <span class="cov8" title="1">return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) </span>{
+                        <span class="cov8" title="1">origin := r.Header.Get("Origin")
+                        if !isAllowed(origin) </span>{
+                                <span class="cov8" title="1">next.ServeHTTP(w, r)
+                                return
+</span>                        }
+
+                        <span class="cov8" title="1">h := w.Header()
+                        h.Set("Access-Control-Allow-Origin", origin)
+                        h.Add("Vary", "Origin")
+</span>
+                        <span class="cov8" title="1">if r.Method == http.MethodOptions &amp;&amp; r.Header.Get("Access-Control-Request-Method") != "" </span>{
+                                <span class="cov8" title="1">h.Set("Access-Control-Allow-Methods", corsAllowMethods)
+                                h.Set("Access-Control-Allow-Headers", corsAllowHeaders)
+                                h.Set("Access-Control-Max-Age", corsMaxAge)
+                                w.WriteHeader(http.StatusNoContent)
+                                return
+</span>                        }
+
+                        <span class="cov8" title="1">h.Set("Access-Control-Expose-Headers", corsExposeHeaders)
+                        next.ServeHTTP(w, r)</span>
+                })
+        }
+}
+
+// Recoverer returns middleware that turns a panic in a downstream handler
+// into the standard 500 JSON envelope without leaking panic details to the
+// client. The panic value and stack trace are logged. If the handler already
+// started the response, only logging is possible and the response is left
+// as-is.
+func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
+        <span class="cov8" title="1">if logger == nil </span>{
+                <span class="cov8" title="1">logger = slog.Default()
+</span>        }
+        <span class="cov8" title="1">return func(next http.Handler) http.Handler </span>{
+                <span class="cov8" title="1">return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) </span>{
+                        <span class="cov8" title="1">rec := &amp;responseRecorder{ResponseWriter: w}
+                        defer func() </span>{
+                                <span class="cov8" title="1">p := recover()
+                                if p == nil </span>{
+                                        <span class="cov8" title="1">return
+</span>                                }
+                                <span class="cov8" title="1">logger.Error("panic recovered",
+                                        "panic", p,
+                                        "stack", string(debug.Stack()),
+                                        "method", r.Method,
+                                        "path", r.URL.Path,
+                                        "request_id", chimiddleware.GetReqID(r.Context()),
+                                )
+                                if !rec.wroteHeader </span>{
+                                        <span class="cov8" title="1">httpjson.WriteError(rec, http.StatusInternalServerError, internalErrorCode, internalErrorMessage)
+</span>                                }
+                        }()
+                        <span class="cov8" title="1">next.ServeHTTP(rec, r)</span>
+                })
+        }
+}
+
+// responseRecorder captures the status code and response size for logging and
+// lets the recoverer tell whether a response has already been started.
+type responseRecorder struct {
+        http.ResponseWriter
+        status      int
+        bytes       int
+        wroteHeader bool
+}
+
+// WriteHeader records the status and forwards it to the underlying writer.
+// Repeat calls are ignored, matching net/http's own behavior.
+func (r *responseRecorder) WriteHeader(status int) {
+        <span class="cov8" title="1">if r.wroteHeader </span>{
+                <span class="cov8" title="1">return
+</span>        }
+        <span class="cov8" title="1">r.status = status
+        r.wroteHeader = true
+        r.ResponseWriter.WriteHeader(status)</span>
+}
+
+// Write records the payload size, sending an implicit 200 status if needed.
+func (r *responseRecorder) Write(b []byte) (int, error) {
+        <span class="cov8" title="1">if !r.wroteHeader </span>{
+                <span class="cov8" title="1">r.WriteHeader(http.StatusOK)
+</span>        }
+        <span class="cov8" title="1">n, err := r.ResponseWriter.Write(b)
+        r.bytes += n
+        return n, err</span>
+}
+
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (r *responseRecorder) Unwrap() http.ResponseWriter {
+        <span class="cov8" title="1">return r.ResponseWriter
+</span>}
+</pre>
+		
+		<pre class="file" id="file15" style="display: none">// Package httpapi wires the HTTP router, middleware, and handlers for the
+// calculator API.
+package httpapi
+
+import (
+        "log/slog"
+        "net/http"
+        "sort"
+        "strings"
+
+        "github.com/go-chi/chi/v5"
+
+        "github.com/munirkarsli/calculator/backend/internal/auth"
+        "github.com/munirkarsli/calculator/backend/internal/httpjson"
+        "github.com/munirkarsli/calculator/backend/internal/ratelimit"
+        "github.com/munirkarsli/calculator/backend/internal/resultcache"
+)
+
+// Routing and fallback error details.
+const (
+        notFoundCode            = "not_found"
+        notFoundMessage         = "Resource not found"
+        methodNotAllowedCode    = "method_not_allowed"
+        methodNotAllowedMessage = "Method not allowed"
+        internalErrorCode       = "internal_error"
+        internalErrorMessage    = "Internal server error"
+)
+
+// Options configures the HTTP router. Limiter and Cache are required; Logger
+// defaults to slog.Default(). An empty APIKey makes protected routes reject
+// every request.
+type Options struct {
+        APIKey         string
+        Limiter        *ratelimit.Limiter
+        Cache          *resultcache.Cache
+        AllowedOrigins []string
+        Logger         *slog.Logger
+}
+
+// NewRouter returns the root HTTP handler with the full middleware stack:
+//
+//        RequestID -&gt; request logging -&gt; CORS -&gt; panic recovery -&gt; routes
+//
+// Routes under /api/v1 additionally run API key authentication before per-
+// client-IP rate limiting. GET /healthz is public and exempt from both. The
+// calculator endpoint is POST /api/v1/calculate; GET /api/v1/ping is a
+// protected connectivity probe.
+//
+// NewRouter panics if Limiter or Cache is nil: both are process-wide,
+// stateful dependencies that the composition root must supply explicitly.
+func NewRouter(opts Options) http.Handler {
+        <span class="cov8" title="1">if opts.Limiter == nil </span>{
+                <span class="cov8" title="1">panic("httpapi: Options.Limiter is required")</span>
+        }
+        <span class="cov8" title="1">if opts.Cache == nil </span>{
+                <span class="cov8" title="1">panic("httpapi: Options.Cache is required")</span>
+        }
+        <span class="cov8" title="1">logger := opts.Logger
+        if logger == nil </span>{
+                <span class="cov8" title="1">logger = slog.Default()
+</span>        }
+
+        <span class="cov8" title="1">r := chi.NewRouter()
+        r.Use(
+                RequestID,
+                RequestLogger(logger),
+                CORS(opts.AllowedOrigins),
+                Recoverer(logger),
+        )
+</span>
+        // Registered before routes so mounted subrouters inherit the JSON errors.
+        <span class="cov8" title="1">r.NotFound(notFoundHandler)
+        allowedMethods := make(map[string]string)
+        r.MethodNotAllowed(methodNotAllowedHandler(allowedMethods))
+</span>
+        // /health is the canonical public liveness endpoint (and what Docker and
+        // Cloud Run checks use). /healthz is kept as a local/legacy alias, but
+        // Google's Cloud Run front end intercepts the exact /healthz path before it
+        // reaches the container, so deployments must use /health externally.
+        <span class="cov8" title="1">r.Get("/health", handleHealth)
+        r.Get("/healthz", handleHealth)
+</span>
+        <span class="cov8" title="1">r.Route("/api/v1", func(r chi.Router) </span>{
+                // Auth runs before rate limiting: only authenticated requests are
+                // charged against a bucket. Buckets are keyed by the direct client IP
+                // (ratelimit.ClientIP), so each client gets an independent quota.
+                <span class="cov8" title="1">r.Use(
+                        auth.Middleware(opts.APIKey),
+                        opts.Limiter.Middleware(ratelimit.ClientIP),
+                )
+                r.Get("/ping", handlePing)
+                r.Post("/calculate", handleCalculate(logger, opts.Cache))
+</span>        })
+
+        // The custom 405 handler cannot see chi's internal allowed-method list, so
+        // derive it from the routes registered above. This keeps the Allow header
+        // accurate as routes are added and is populated before the router serves.
+        <span class="cov8" title="1">recordAllowedMethods(r, allowedMethods)
+</span>
+        <span class="cov8" title="1">return r</span>
+}
+
+// notFoundHandler writes the JSON 404 envelope.
+func notFoundHandler(w http.ResponseWriter, _ *http.Request) {
+        <span class="cov8" title="1">httpjson.WriteError(w, http.StatusNotFound, notFoundCode, notFoundMessage)
+</span>}
+
+// recordAllowedMethods fills allowed with the Allow header value for each
+// registered route pattern, e.g. "/healthz" -&gt; "GET". chi only adds Allow to
+// its default 405 response, which this package replaces to return the JSON
+// error envelope; RFC 9110 requires 405 responses to advertise allowed methods.
+func recordAllowedMethods(routes chi.Routes, allowed map[string]string) {
+        <span class="cov8" title="1">methodsByPattern := make(map[string][]string)
+        _ = chi.Walk(routes, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error </span>{
+                <span class="cov8" title="1">methodsByPattern[route] = append(methodsByPattern[route], method)
+                return nil
+</span>        })
+        <span class="cov8" title="1">for pattern, methods := range methodsByPattern </span>{
+                <span class="cov8" title="1">sort.Strings(methods)
+                allowed[pattern] = strings.Join(methods, ", ")
+</span>        }
+}
+
+// methodNotAllowedHandler returns the JSON 405 handler. It sets Allow from the
+// route table: chi's route pattern is used when available, with the request
+// path as a fallback for methods chi does not recognise. An empty Allow is
+// omitted rather than advertised incorrectly.
+func methodNotAllowedHandler(allowedMethods map[string]string) http.HandlerFunc {
+        <span class="cov8" title="1">return func(w http.ResponseWriter, r *http.Request) </span>{
+                <span class="cov8" title="1">allow, ok := allowedMethods[chi.RouteContext(r.Context()).RoutePattern()]
+                if !ok </span>{
+                        <span class="cov8" title="1">allow, ok = allowedMethods[r.URL.Path]
+</span>                }
+                <span class="cov8" title="1">if ok </span>{
+                        <span class="cov8" title="1">w.Header().Set("Allow", allow)
+</span>                }
+                <span class="cov8" title="1">httpjson.WriteError(w, http.StatusMethodNotAllowed, methodNotAllowedCode, methodNotAllowedMessage)</span>
+        }
+}
+</pre>
+		
+		<pre class="file" id="file16" style="display: none">// Package httpjson provides shared helpers for writing JSON responses and
+// the consistent JSON error envelope used by the API.
+package httpjson
+
+import (
+        "encoding/json"
+        "net/http"
+)
+
+// ContentType is the media type of every JSON response.
+const ContentType = "application/json"
+
+// Error is the machine-readable error payload nested in an error envelope.
+type Error struct {
+        Code    string `json:"code"`
+        Message string `json:"message"`
+}
+
+// ErrorEnvelope is the response body for every API error:
+//
+//        {"error":{"code":"&lt;code&gt;","message":"&lt;message&gt;"}}
+type ErrorEnvelope struct {
+        Error Error `json:"error"`
+}
+
+// fallbackErrorBody is written if a payload cannot be encoded. It matches the
+// standard 500 error envelope and never leaks encoding details.
+const fallbackErrorBody = `{"error":{"code":"internal_error","message":"Internal server error"}}`
+
+// Write writes v as a JSON response with the given status code.
+func Write(w http.ResponseWriter, status int, v any) {
+        <span class="cov8" title="1">body, err := json.Marshal(v)
+        if err != nil </span>{
+                // Callers only pass our own response types, so this should be
+                // unreachable; fail safe without exposing the encoding error.
+                <span class="cov8" title="1">writeRaw(w, http.StatusInternalServerError, []byte(fallbackErrorBody))
+                return
+</span>        }
+        <span class="cov8" title="1">writeRaw(w, status, body)</span>
+}
+
+// WriteError writes the standard error envelope with the given status, code,
+// and message.
+func WriteError(w http.ResponseWriter, status int, code, message string) {
+        <span class="cov8" title="1">Write(w, status, ErrorEnvelope{Error: Error{Code: code, Message: message}})
+</span>}
+
+func writeRaw(w http.ResponseWriter, status int, body []byte) {
+        <span class="cov8" title="1">h := w.Header()
+        h.Set("Content-Type", ContentType)
+        h.Set("X-Content-Type-Options", "nosniff")
+        w.WriteHeader(status)
+        _, _ = w.Write(body)
+</span>}
+</pre>
+		
+		<pre class="file" id="file17" style="display: none">// Package ratelimit implements an in-memory token bucket rate limiter and
+// HTTP middleware. It is independent of authentication: callers supply a
+// KeyFunc that identifies the bucket, normally the client IP address (see
+// ClientIP). State lives in process memory and resets when the server restarts.
+package ratelimit
+
+import (
+        "math"
+        "sync"
+        "time"
+)
+
+// Clock returns the current time. Injecting a clock makes the limiter
+// deterministic in tests.
+type Clock func() time.Time
+
+// Option configures a Limiter.
+type Option func(*Limiter)
+
+// WithClock replaces the limiter's time source. It is intended for tests.
+// Passing a nil clock leaves the default unchanged.
+func WithClock(clock Clock) Option {
+        <span class="cov8" title="1">return func(l *Limiter) </span>{
+                <span class="cov8" title="1">if clock != nil </span>{
+                        <span class="cov8" title="1">l.now = clock
+</span>                }
+        }
+}
+
+// Decision is the outcome of a single Allow call.
+type Decision struct {
+        // Allowed reports whether the request may proceed.
+        Allowed bool
+        // Limit is the bucket capacity (the configured request limit).
+        Limit int
+        // Remaining is the number of whole tokens left after this request. It is
+        // zero when the request is denied.
+        Remaining int
+        // RetryAfter is, on denial, how long until one full token is available.
+        RetryAfter time.Duration
+}
+
+// RetryAfterSeconds returns the Retry-After header value: whole seconds,
+// rounded up and clamped to at least 1.
+func (d Decision) RetryAfterSeconds() int {
+        <span class="cov8" title="1">seconds := int(math.Ceil(d.RetryAfter.Seconds()))
+        if seconds &lt; 1 </span>{
+                <span class="cov8" title="1">return 1
+</span>        }
+        <span class="cov8" title="1">return seconds</span>
+}
+
+// fallbackKey is the bucket shared by requests with an empty key. It contains
+// a NUL byte, which cannot appear in a client address or HTTP header value, so
+// it cannot collide with a real key.
+const fallbackKey = "\x00anonymous"
+
+// epsilon absorbs floating-point drift when comparing token counts, so an
+// exact refill boundary counts as a full token.
+const epsilon = 1e-9
+
+// maxCleanupInterval caps how often idle buckets are swept: intervals shorter
+// than a minute are swept at most once per interval, longer ones once a minute.
+const maxCleanupInterval = time.Minute
+
+// Limiter is a concurrency-safe, per-key token bucket limiter.
+//
+// Each bucket has capacity limit and refills at limit tokens per interval,
+// starting full. Refill is lazy: elapsed time is accounted for only when Allow
+// is called. A bucket that has been idle for at least one full interval is
+// indistinguishable from a fresh bucket, so Allow periodically sweeps idle
+// buckets out of the map to keep memory bounded when clients come and go.
+type Limiter struct {
+        mu           sync.Mutex
+        limit        int
+        interval     time.Duration
+        cleanupEvery time.Duration
+        now          Clock
+        buckets      map[string]*bucket
+        lastCleanup  time.Time
+        cleanupReady bool
+}
+
+// bucket is the token state for a single key.
+type bucket struct {
+        tokens float64
+        last   time.Time
+}
+
+// New returns a Limiter that allows bursts of up to limit requests and refills
+// at limit tokens per interval. For example, New(60, time.Minute) allows 60
+// requests per minute with a burst of 60, refilling one token per second.
+//
+// New panics when limit is less than 1 or interval is not positive. Config
+// validation rejects those values before they reach New, so reaching it with
+// them indicates a programming error.
+func New(limit int, interval time.Duration, opts ...Option) *Limiter {
+        <span class="cov8" title="1">if limit &lt; 1 </span>{
+                <span class="cov8" title="1">panic("ratelimit: limit must be at least 1")</span>
+        }
+        <span class="cov8" title="1">if interval &lt;= 0 </span>{
+                <span class="cov8" title="1">panic("ratelimit: interval must be greater than 0")</span>
+        }
+
+        <span class="cov8" title="1">cleanupEvery := interval
+        if cleanupEvery &gt; maxCleanupInterval </span>{
+                <span class="cov8" title="1">cleanupEvery = maxCleanupInterval
+</span>        }
+
+        <span class="cov8" title="1">l := &amp;Limiter{
+                limit:        limit,
+                interval:     interval,
+                cleanupEvery: cleanupEvery,
+                now:          time.Now,
+                buckets:      make(map[string]*bucket),
+</span>        }
+        <span class="cov8" title="1">for _, opt := range opts </span>{
+                <span class="cov8" title="1">if opt != nil </span>{
+                        <span class="cov8" title="1">opt(l)
+</span>                }
+        }
+        <span class="cov8" title="1">return l</span>
+}
+
+// Allow consumes one token for key if one is available and reports the
+// resulting quota state. An empty key uses a shared fallback bucket.
+//
+// Allow is safe for concurrent use. It reads the clock once and uses that
+// instant for cleanup, refill, and bucket timestamps so a single call observes
+// a consistent time. Refill is lazy: elapsed time is only accounted for when
+// Allow is called.
+func (l *Limiter) Allow(key string) Decision {
+        <span class="cov8" title="1">if key == "" </span>{
+                <span class="cov8" title="1">key = fallbackKey
+</span>        }
+        <span class="cov8" title="1">now := l.now()
+</span>
+        <span class="cov8" title="1">l.mu.Lock()
+        defer l.mu.Unlock()
+</span>
+        // Opportunistic cleanup. lastCleanup is initialized on the first call
+        // rather than in New so an injected clock set through WithClock is always
+        // honored, even when it starts at the zero time.
+        <span class="cov8" title="1">if !l.cleanupReady </span>{
+                <span class="cov8" title="1">l.cleanupReady = true
+                l.lastCleanup = now
+</span>        } else <span class="cov8" title="1">if now.Sub(l.lastCleanup) &gt;= l.cleanupEvery </span>{
+                <span class="cov8" title="1">l.sweepLocked(now)
+                l.lastCleanup = now
+</span>        }
+
+        <span class="cov8" title="1">b := l.buckets[key]
+        if b == nil </span>{
+                <span class="cov8" title="1">b = &amp;bucket{tokens: float64(l.limit), last: now}
+                l.buckets[key] = b
+</span>        } else <span class="cov8" title="1">if elapsed := now.Sub(b.last); elapsed &gt; 0 </span>{
+                <span class="cov8" title="1">refilled := float64(l.limit) * float64(elapsed) / float64(l.interval)
+                b.tokens = math.Min(float64(l.limit), b.tokens+refilled)
+                b.last = now
+</span>        }
+
+        <span class="cov8" title="1">if b.tokens+epsilon &gt;= 1 </span>{
+                <span class="cov8" title="1">b.tokens -= 1
+                if b.tokens &lt; 0 </span>{
+                        <span class="cov8" title="1">b.tokens = 0
+</span>                }
+                <span class="cov8" title="1">return Decision{
+                        Allowed:   true,
+                        Limit:     l.limit,
+                        Remaining: int(math.Floor(b.tokens + epsilon)),
+</span>                }
+        }
+
+        // Not enough tokens: report how long until one full token is available.
+        // At limit tokens per interval, one token takes interval/limit.
+        //
+        // Clamp before converting to time.Duration: converting a float64 at or
+        // above 2^63 to int64 is implementation-dependent (it saturates on arm64
+        // but can wrap negative on amd64). A configuration with limit 1 and an
+        // interval near the maximum time.Duration can reach that range. Also clamp
+        // the low end to one nanosecond so a denial always carries a positive
+        // delay; RetryAfterSeconds rounds it up to whole seconds (minimum 1).
+        <span class="cov8" title="1">need := 1 - b.tokens
+        waitNanos := need * float64(l.interval) / float64(l.limit)
+        var wait time.Duration
+        if waitNanos &gt;= float64(math.MaxInt64) </span>{
+                <span class="cov8" title="1">wait = time.Duration(math.MaxInt64)
+</span>        } else {
+                <span class="cov8" title="1">wait = time.Duration(waitNanos)
+</span>        }
+        <span class="cov8" title="1">if wait &lt; time.Nanosecond </span>{
+                <span class="cov8" title="1">wait = time.Nanosecond
+</span>        }
+        <span class="cov8" title="1">return Decision{
+                Allowed:    false,
+                Limit:      l.limit,
+                Remaining:  0,
+                RetryAfter: wait,
+</span>        }
+}
+
+// sweepLocked deletes buckets that have been idle for at least one full refill
+// interval. Such a bucket would refill to capacity before its next use, so
+// dropping it is indistinguishable from keeping it. The caller must hold l.mu.
+func (l *Limiter) sweepLocked(now time.Time) {
+        <span class="cov8" title="1">for key, b := range l.buckets </span>{
+                <span class="cov8" title="1">if now.Sub(b.last) &gt;= l.interval </span>{
+                        <span class="cov8" title="1">delete(l.buckets, key)
+</span>                }
+        }
+}
+</pre>
+		
+		<pre class="file" id="file18" style="display: none">package ratelimit
+
+import (
+        "net"
+        "net/http"
+        "strconv"
+        "strings"
+
+        "github.com/munirkarsli/calculator/backend/internal/httpjson"
+)
+
+// Rate limit response headers.
+const (
+        LimitHeader      = "X-RateLimit-Limit"
+        RemainingHeader  = "X-RateLimit-Remaining"
+        RetryAfterHeader = "Retry-After"
+)
+
+// Rate limit error details returned with HTTP 429.
+const (
+        ExceededCode    = "rate_limit_exceeded"
+        ExceededMessage = "Rate limit exceeded. Try again later."
+)
+
+// KeyFunc extracts the rate limit bucket key from a request. Returning an
+// empty string selects the shared fallback bucket.
+type KeyFunc func(r *http.Request) string
+
+// unknownClientIP is the bucket key used when a request has no usable remote
+// address.
+const unknownClientIP = "unknown"
+
+// ClientIP returns the bucket key for the direct client that sent r: the host
+// part of r.RemoteAddr with any port stripped. It falls back to the trimmed
+// RemoteAddr when the address is not in host:port form (for example a bare
+// IPv4 or IPv6 address), and returns "unknown" when RemoteAddr is empty.
+//
+// ClientIP deliberately ignores forwarding headers such as X-Forwarded-For,
+// X-Real-IP, and Forwarded: those are client-controlled and would let a caller
+// forge its identity to bypass the limit. The returned value is therefore the
+// IP of the direct TCP peer. When the API runs behind a reverse proxy that
+// terminates connections, all requests share the proxy's address; in that
+// deployment, rate limit at the edge (or have a trusted proxy rewrite the
+// connection address) rather than trusting forwarding headers.
+func ClientIP(r *http.Request) string {
+        <span class="cov8" title="1">if r == nil </span>{
+                <span class="cov8" title="1">return unknownClientIP
+</span>        }
+        <span class="cov8" title="1">addr := strings.TrimSpace(r.RemoteAddr)
+        if addr == "" </span>{
+                <span class="cov8" title="1">return unknownClientIP
+</span>        }
+        <span class="cov8" title="1">if host, _, err := net.SplitHostPort(addr); err == nil &amp;&amp; host != "" </span>{
+                <span class="cov8" title="1">return host
+</span>        }
+        <span class="cov8" title="1">return addr</span>
+}
+
+// Middleware returns HTTP middleware that applies the limiter per key. A nil
+// keyFunc defaults to ClientIP, so rate limiting is per client IP unless the
+// caller supplies a custom key.
+//
+// Every response from a rate-limited route carries X-RateLimit-Limit (the
+// bucket capacity) and X-RateLimit-Remaining (whole tokens left after the
+// request). When the bucket is empty the middleware responds with HTTP 429,
+// the standard JSON error envelope, and Retry-After in whole seconds (at least
+// 1), without invoking the next handler.
+//
+// A keyFunc that returns an empty string selects the shared fallback bucket.
+func (l *Limiter) Middleware(keyFunc KeyFunc) func(http.Handler) http.Handler {
+        <span class="cov8" title="1">if keyFunc == nil </span>{
+                <span class="cov8" title="1">keyFunc = ClientIP
+</span>        }
+        <span class="cov8" title="1">return func(next http.Handler) http.Handler </span>{
+                <span class="cov8" title="1">return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) </span>{
+                        <span class="cov8" title="1">decision := l.Allow(keyFunc(r))
+</span>
+                        <span class="cov8" title="1">h := w.Header()
+                        h.Set(LimitHeader, strconv.Itoa(decision.Limit))
+                        h.Set(RemainingHeader, strconv.Itoa(decision.Remaining))
+                        if !decision.Allowed </span>{
+                                <span class="cov8" title="1">h.Set(RetryAfterHeader, strconv.Itoa(decision.RetryAfterSeconds()))
+                                httpjson.WriteError(w, http.StatusTooManyRequests, ExceededCode, ExceededMessage)
+                                return
+</span>                        }
+                        <span class="cov8" title="1">next.ServeHTTP(w, r)</span>
+                })
+        }
+}
+</pre>
+		
+		<pre class="file" id="file19" style="display: none">// Package resultcache implements a small, concurrency-safe, in-memory TTL cache
+// for successful calculator results, keyed by the exact expression string.
+//
+// Entries expire after a fixed TTL (DefaultTTL is 5 minutes). Cleanup is lazy
+// and unsupervised, mirroring the rate limiter: there is no background
+// goroutine and no Close method. Looking up an expired key removes it, and a
+// full sweep of expired entries runs opportunistically on writes and on
+// misses/expired lookups, at most once per min(ttl, time.Minute). Sweeps only
+// delete entries whose own expiry has passed, so unexpired entries are never
+// evicted. State is per-process and is lost when the process restarts.
+//
+// Keys are exact expression strings: no whitespace, case, or formatting
+// normalization is performed. Set overwrites an existing entry and restarts its
+// TTL; Get never extends the TTL of a hit.
+//
+// The cache does not coalesce concurrent work and has no single-flight
+// behavior: concurrent cold lookups for the same key may all miss, and the
+// caller may compute the value more than once before the first Set lands.
+// Completed results are shared by later lookups.
+package resultcache
+
+import (
+        "sync"
+        "time"
+)
+
+// DefaultTTL is how long a successful calculation result stays cached.
+const DefaultTTL = 5 * time.Minute
+
+// Clock returns the current time. Injecting a clock makes expiry and cleanup
+// deterministic in tests. Each Get and Set call reads the clock at most once
+// and uses that single instant for validity, deletion, sweep, and timestamps.
+type Clock func() time.Time
+
+// Option configures a Cache.
+type Option func(*Cache)
+
+// WithClock replaces the cache's time source. It is intended for tests.
+// Passing a nil clock leaves the default unchanged.
+func WithClock(clock Clock) Option {
+        <span class="cov8" title="1">return func(c *Cache) </span>{
+                <span class="cov8" title="1">if clock != nil </span>{
+                        <span class="cov8" title="1">c.now = clock
+</span>                }
+        }
+}
+
+// maxCleanupInterval caps how often the full map is scanned for expired
+// entries: TTLs shorter than a minute are swept at most once per TTL, longer
+// ones once a minute.
+const maxCleanupInterval = time.Minute
+
+// entry is one cached result and the instant it expires.
+type entry struct {
+        result    float64
+        expiresAt time.Time
+}
+
+// Cache is a concurrency-safe, fixed-TTL cache of results keyed by exact
+// expression strings. The zero value is not usable; call New.
+//
+// An entry is valid while now is before expiresAt and expired once
+// now &gt;= expiresAt, so a result is valid for exactly ttl after the Set that
+// stored it. Set on an existing key overwrites the result and restarts the TTL;
+// Get on a hit does not refresh the TTL. Keys are compared byte-for-byte, so
+// expressions that differ only in whitespace or formatting are independent.
+//
+// Valid hits take only the read lock and return the stored value without
+// mutating the cache. Misses, expired lookups, writes, and sweeps take the
+// write lock, so expired entries can be deleted and the sweep state updated
+// without blocking concurrent hits on other keys. A miss releases the read lock
+// before taking the write lock (there is no read-to-write lock upgrade).
+//
+// # Cleanup and memory
+//
+// Cleanup is lazy and has no background goroutine and no Close method. There is
+// also no hard entry cap and no eviction of unexpired entries: memory is
+// governed by the TTL and sweep interval, not by a fixed size limit.
+//
+//   - Get removes the requested entry when it has expired (and returns a miss).
+//   - Set, and any Get that misses or finds an expired entry, opportunistically
+//     sweeps the whole map, deleting every entry whose expiresAt has passed.
+//     Sweeps run at most once per min(ttl, time.Minute); the first write or
+//     miss initializes the sweep timer so an injected clock is honored even
+//     when it starts at the zero time.
+//   - Valid-hit Get calls never sweep. An idle cache, or a workload that makes
+//     only valid hits, therefore retains expired entries in memory until the
+//     next write, miss, or expired lookup (or until the Cache is garbage
+//     collected when the process stops).
+//
+// Sweeps never remove unexpired entries. On an actively used cache, an expired
+// entry is removed no later than the first sweep after its expiry, i.e. within
+// one cleanup interval once a write, miss, or expired lookup occurs after that
+// interval. Memory therefore tracks the unexpired entries plus the entries
+// written during the last sweep interval (write volume × (ttl + sweep lag)),
+// rather than growing without bound under continued writes.
+type Cache struct {
+        mu         sync.RWMutex
+        ttl        time.Duration
+        sweepEvery time.Duration
+        now        Clock
+        entries    map[string]entry
+        lastSweep  time.Time
+        sweepReady bool
+}
+
+// New returns a Cache whose entries expire after ttl. ttl must be greater than
+// 0; New panics otherwise, since configuration or wiring must supply a
+// positive duration (normally DefaultTTL).
+//
+// The cleanup sweep interval is min(ttl, time.Minute). Options are applied in
+// order; nil options are ignored.
+func New(ttl time.Duration, opts ...Option) *Cache {
+        <span class="cov8" title="1">if ttl &lt;= 0 </span>{
+                <span class="cov8" title="1">panic("resultcache: ttl must be greater than 0")</span>
+        }
+
+        <span class="cov8" title="1">sweepEvery := ttl
+        if sweepEvery &gt; maxCleanupInterval </span>{
+                <span class="cov8" title="1">sweepEvery = maxCleanupInterval
+</span>        }
+
+        <span class="cov8" title="1">c := &amp;Cache{
+                ttl:        ttl,
+                sweepEvery: sweepEvery,
+                now:        time.Now,
+                entries:    make(map[string]entry),
+</span>        }
+        <span class="cov8" title="1">for _, opt := range opts </span>{
+                <span class="cov8" title="1">if opt != nil </span>{
+                        <span class="cov8" title="1">opt(c)
+</span>                }
+        }
+        <span class="cov8" title="1">return c</span>
+}
+
+// Get returns the result cached for expression and whether it was present and
+// unexpired at the current time. An expired entry is treated as a miss and is
+// deleted.
+//
+// Get reads the clock once and uses that single instant for the validity check,
+// deletion, and sweep, so one call observes a consistent time. A valid hit takes
+// only the read lock and returns the stored value without mutating the cache.
+// On a miss or expired lookup, Get releases the read lock before taking the
+// write lock (there is no read-to-write lock upgrade). Under the write lock it
+// deletes the requested entry only if it is still expired at the observed
+// instant; it never deletes an entry that a concurrent Set refreshed. Such a
+// racing lookup still reports a miss (linearized at the instant Get observed),
+// while the refreshed value stays cached for later calls. The opportunistic
+// sweep runs when its interval has elapsed. Get never refreshes the TTL of an
+// entry.
+//
+// Get is safe for concurrent use.
+func (c *Cache) Get(expression string) (float64, bool) {
+        <span class="cov8" title="1">now := c.now()
+</span>
+        // Fast path: a valid entry needs only the read lock, so concurrent hits do
+        // not serialize on the write lock or mutate the map.
+        <span class="cov8" title="1">c.mu.RLock()
+        e, ok := c.entries[expression]
+        if ok &amp;&amp; now.Before(e.expiresAt) </span>{
+                <span class="cov8" title="1">c.mu.RUnlock()
+                return e.result, true
+</span>        }
+        <span class="cov8" title="1">c.mu.RUnlock()
+</span>
+        // Slow path: miss or expired entry. The read lock has been released before
+        // taking the write lock, so there is no lock upgrade.
+        <span class="cov8" title="1">c.mu.Lock()
+        defer c.mu.Unlock()
+</span>
+        // Delete the requested entry only if it is still expired at the instant this
+        // call observed. A concurrent Set may have refreshed the key while this call
+        // waited for the write lock; that unexpired entry must be kept (this lookup
+        // linearizes at the observed instant and reports a miss, and the next lookup
+        // sees the refreshed value).
+        <span class="cov8" title="1">if e, ok := c.entries[expression]; ok &amp;&amp; !now.Before(e.expiresAt) </span>{
+                <span class="cov8" title="1">delete(c.entries, expression)
+</span>        }
+        <span class="cov8" title="1">c.maybeSweepLocked(now)
+        return 0, false</span>
+}
+
+// Set stores result for expression and restarts its TTL from the current time.
+// Any existing entry for the same exact expression is overwritten, including an
+// expired one. Set reads the clock once, runs the opportunistic sweep when its
+// interval has elapsed, and then inserts the new entry (which always expires
+// strictly after the observed instant, so it is never swept by the same call).
+//
+// Set is safe for concurrent use.
+func (c *Cache) Set(expression string, result float64) {
+        <span class="cov8" title="1">c.mu.Lock()
+        defer c.mu.Unlock()
+</span>
+        <span class="cov8" title="1">now := c.now()
+        c.maybeSweepLocked(now)
+        c.entries[expression] = entry{result: result, expiresAt: now.Add(c.ttl)}
+</span>}
+
+// maybeSweepLocked deletes every expired entry, but only when at least
+// sweepEvery has elapsed since the previous sweep. The caller must hold c.mu
+// for writing. The sweep timer is initialized on the first write or miss rather
+// than in New so an injected clock is honored even when it starts at the zero
+// time.
+func (c *Cache) maybeSweepLocked(now time.Time) {
+        <span class="cov8" title="1">if !c.sweepReady </span>{
+                <span class="cov8" title="1">c.sweepReady = true
+                c.lastSweep = now
+                return
+</span>        }
+        <span class="cov8" title="1">if now.Sub(c.lastSweep) &lt; c.sweepEvery </span>{
+                <span class="cov8" title="1">return
+</span>        }
+        <span class="cov8" title="1">for key, e := range c.entries </span>{
+                // now &gt;= expiresAt means expired; strictly-later expiry is kept.
+                <span class="cov8" title="1">if !now.Before(e.expiresAt) </span>{
+                        <span class="cov8" title="1">delete(c.entries, key)
+</span>                }
+        }
+        <span class="cov8" title="1">c.lastSweep = now</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
