@@ -14,7 +14,9 @@
  *   --text-muted   small secondary text on the light surface (token #888 is 3.25:1)
  *   --text-error / --text-warning / --text-info  small status text
  * Primary buttons use dark ink on #20B33F (6.82:1); white would be 2.77:1.
- * The exact token values remain below as --token-* for reference.
+ * The exact token values remain below; dark mode additionally swaps the
+ * canvas to a deep forest green (#14321E) so the background changes with the
+ * theme while light mode keeps design.md's #9BE7A4.
  */
 :root {
   /* design.md tokens */
@@ -217,6 +219,11 @@
   }
 }
 
+/* Dark mode gets its own deep-green canvas (light mode keeps #9BE7A4). */
+:root[data-theme="dark"] {
+  --canvas: #14321e;
+}
+
 /* ---------------------------------------------------------------- app shell */
 
 .app-shell {
@@ -234,7 +241,7 @@
 }
 
 :root[data-theme="dark"] .app-shell {
-  background-image: radial-gradient(ellipse 85% 60% at 50% 18%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 70%);
+  background-image: radial-gradient(ellipse 85% 60% at 50% 18%, rgba(155, 231, 164, 0.16), rgba(155, 231, 164, 0) 72%);
 }
 
 @media (min-width: 360px) {

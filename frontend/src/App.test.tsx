@@ -3,7 +3,7 @@ import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@t
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { API_KEY_STORAGE_KEY } from './lib/apiKeyStorage'
-import { THEME_STORAGE_KEY } from './hooks/useTheme'
+import { DARK_THEME_COLOR, LIGHT_THEME_COLOR, THEME_STORAGE_KEY } from './hooks/useTheme'
 
 const BASE_URL = 'http://localhost:8080'
 const API_KEY = 'test-calculator-key'
@@ -1352,15 +1352,20 @@ describe('live validation as you type', () => {
 
 describe('theme', () => {
   it('toggles between light and dark via the header control and persists only the theme preference', () => {
+    const meta = document.createElement('meta')
+    meta.name = 'theme-color'
+    document.head.appendChild(meta)
     mockBackend()
     render(<App />)
 
     expect(document.documentElement.dataset.theme).toBe('light')
+    expect(meta).toHaveAttribute('content', LIGHT_THEME_COLOR)
     const toggle = screen.getByRole('button', { name: 'Switch to dark theme' })
     expect(toggle).toHaveAttribute('title', 'Switch to dark theme')
 
     fireEvent.click(toggle)
     expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(meta).toHaveAttribute('content', DARK_THEME_COLOR)
     expect(screen.getByRole('button', { name: 'Switch to light theme' })).toHaveAttribute(
       'title',
       'Switch to light theme',

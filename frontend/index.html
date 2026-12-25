@@ -16,8 +16,10 @@
           var stored = localStorage.getItem('calculator.theme')
           var dark =
             window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-          document.documentElement.dataset.theme =
-            stored === 'light' || stored === 'dark' ? stored : dark ? 'dark' : 'light'
+          var theme = stored === 'light' || stored === 'dark' ? stored : dark ? 'dark' : 'light'
+          document.documentElement.dataset.theme = theme
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#14321E' : '#9BE7A4')
         } catch (error) {
           document.documentElement.dataset.theme = 'light'
         }

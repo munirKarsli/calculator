@@ -8,20 +8,20 @@
 
  ✓ src/lib/apiKeyStorage.test.ts (11 tests) 7ms
  ✓ src/lib/errors.test.ts (42 tests) 13ms
- ✓ src/services/calculatorApi.test.ts (104 tests) 32ms
- ✓ src/lib/expressionValidator.test.ts (256 tests) 54ms
- ✓ src/App.test.tsx (112 tests) 2658ms
+ ✓ src/services/calculatorApi.test.ts (104 tests) 35ms
+ ✓ src/lib/expressionValidator.test.ts (256 tests) 78ms
+ ✓ src/App.test.tsx (112 tests) 2008ms
 
  Test Files  5 passed (5)
       Tests  525 passed (525)
-   Start at  12:22:02
-   Duration  3.77s (environment 46%, tests 39%, setup 11%, worker 2%, transform 2%, import 1%)
+   Start at  12:26:22
+   Duration  3.08s (environment 49%, tests 34%, setup 12%, worker 2%, transform 2%, import 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |    96.6 |    91.36 |     100 |    97.2 |                   
+All files          |   96.61 |     91.4 |     100 |   97.22 |                   
  src               |     100 |      100 |     100 |     100 |                   
   App.tsx          |     100 |      100 |     100 |     100 |                   
  src/components    |   96.45 |    90.41 |     100 |   97.38 |                   
@@ -33,10 +33,10 @@ All files          |    96.6 |    91.36 |     100 |    97.2 |
   KeyButton.tsx    |     100 |      100 |     100 |     100 |                   
   Keypad.tsx       |     100 |      100 |     100 |     100 |                   
   ...ltDisplay.tsx |     100 |      100 |     100 |     100 |                   
- src/hooks         |   98.14 |    86.79 |     100 |   98.09 |                   
+ src/hooks         |   98.19 |    87.27 |     100 |   98.14 |                   
   useApiKey.ts     |   93.33 |       70 |     100 |   92.85 | 94,117            
   ...alculation.ts |     100 |      100 |     100 |     100 |                   
-  useTheme.ts      |     100 |    91.66 |     100 |     100 | 45                
+  useTheme.ts      |     100 |    92.85 |     100 |     100 | 53                
  src/lib           |   94.75 |       90 |     100 |   95.45 |                   
   apiKeyStorage.ts |     100 |     87.5 |     100 |     100 | 16                
   errors.ts        |     100 |      100 |     100 |     100 |                   
