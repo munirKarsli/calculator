@@ -81,6 +81,7 @@ The deployed frontend is <https://calculator-frontend-175230600837.europe-west1.
 ## Documentation
 
 - [DETAILED_README.md](DETAILED_README.md) — full project documentation and verification records.
+- [PROMPTS.md](PROMPTS.md) — chronological export of the 30 prompts entered for this project.
 - [frontend/design.md](frontend/design.md) — the flat-tactile design system applied to the calculator.
 - [docs/coverage/README.md](docs/coverage/README.md) — coverage summary, scope, and report links.
 - [docs/screenshots/](docs/screenshots/) — live screenshots at 1440/768/390/320 in light and dark, dialogs, error, and silent-invalid states.

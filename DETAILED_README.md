@@ -1,6 +1,6 @@
 # Calculator — detailed documentation
 
-> **Short overview and run instructions:** see the root [README.md](README.md). This file is the full documentation: architecture, API reference, authentication and security, deployment records, tests and coverage, design decisions, limitations, and troubleshooting.
+> **Short overview and run instructions:** see the root [README.md](README.md). This file is the full documentation: architecture, API reference, authentication and security, deployment records, tests and coverage, design decisions, limitations, and troubleshooting. The chronological prompt log lives in [PROMPTS.md](PROMPTS.md).
 
 A full-stack expression calculator built as a technical assignment: a React + TypeScript + Vite + Tailwind CSS frontend and a Go + Chi REST API with a hand-written expression engine, API-key authentication, per-client-IP rate limiting, and a 5-minute in-memory result cache.
 
@@ -178,7 +178,8 @@ calculator/
 ├── .editorconfig
 ├── .nvmrc                          # Node 24
 ├── README.md                       # concise summary + how-to-run (start here)
-└── DETAILED_README.md              # this file: full architecture, API, auth, deployment, tests, decisions, limitations
+├── DETAILED_README.md              # this file: full architecture, API, auth, deployment, tests, decisions, limitations
+└── PROMPTS.md                      # chronological export of the prompts entered for this project
 ```
 
 ### Architecture overview

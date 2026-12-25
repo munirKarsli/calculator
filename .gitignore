@@ -25,3 +25,7 @@ backend/bin/
 
 # Logs
 *.log
+
+# Session exports (full transcripts; may include local credentials) — never commit
+# The prompt-only export is PROMPTS.md; raw session archives stay local.
+dsh-session-*.zip
