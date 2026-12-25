@@ -16,8 +16,23 @@ export interface ExpressionInputProps {
   errorAlertId?: string | undefined
 }
 
-const MIN_HEIGHT = 44
-const MAX_HEIGHT = 100
+const FALLBACK_MIN_HEIGHT = 44
+const FALLBACK_MAX_HEIGHT = 100
+
+/**
+ * The auto-grow bounds follow the responsive size tiers via CSS custom
+ * properties (44–56px minimum, 100–130px maximum). When CSS is not loaded
+ * (jsdom tests), fall back to the mobile values.
+ */
+function heightBounds(input: HTMLTextAreaElement): { min: number; max: number } {
+  const styles = getComputedStyle(input)
+  const min = Number.parseFloat(styles.getPropertyValue('--expr-min-height'))
+  const max = Number.parseFloat(styles.getPropertyValue('--expr-max-height'))
+  return {
+    min: Number.isFinite(min) && min > 0 ? min : FALLBACK_MIN_HEIGHT,
+    max: Number.isFinite(max) && max > 0 ? max : FALLBACK_MAX_HEIGHT,
+  }
+}
 
 /**
  * Right-aligned expression display that is also the editable field. Typing is
@@ -39,7 +54,8 @@ export function ExpressionInput({
     const input = inputRef.current
     if (!input) return
     input.style.height = 'auto'
-    const nextHeight = Math.min(Math.max(input.scrollHeight, MIN_HEIGHT), MAX_HEIGHT)
+    const { min, max } = heightBounds(input)
+    const nextHeight = Math.min(Math.max(input.scrollHeight, min), max)
     input.style.height = `${nextHeight}px`
   }, [value, inputRef])
 

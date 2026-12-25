@@ -7,28 +7,28 @@
       Coverage enabled with v8
 
  ✓ src/lib/apiKeyStorage.test.ts (11 tests) 7ms
- ✓ src/lib/errors.test.ts (42 tests) 10ms
- ✓ src/services/calculatorApi.test.ts (104 tests) 25ms
- ✓ src/lib/expressionValidator.test.ts (256 tests) 47ms
- ✓ src/App.test.tsx (112 tests) 1640ms
+ ✓ src/lib/errors.test.ts (42 tests) 13ms
+ ✓ src/services/calculatorApi.test.ts (104 tests) 32ms
+ ✓ src/lib/expressionValidator.test.ts (256 tests) 54ms
+ ✓ src/App.test.tsx (112 tests) 2658ms
 
  Test Files  5 passed (5)
       Tests  525 passed (525)
-   Start at  12:16:05
-   Duration  2.59s (environment 51%, tests 32%, setup 12%, worker 2%, transform 2%, import 1%)
+   Start at  12:22:02
+   Duration  3.77s (environment 46%, tests 39%, setup 11%, worker 2%, transform 2%, import 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   96.58 |       92 |     100 |   97.18 |                   
+All files          |    96.6 |    91.36 |     100 |    97.2 |                   
  src               |     100 |      100 |     100 |     100 |                   
   App.tsx          |     100 |      100 |     100 |     100 |                   
- src/components    |   96.38 |    91.94 |     100 |   97.33 |                   
+ src/components    |   96.45 |    90.41 |     100 |   97.38 |                   
   ApiKeyModal.tsx  |   94.73 |    91.42 |     100 |   94.65 | ...84-185,213,269 
   Calculator.tsx   |   97.18 |    86.95 |     100 |     100 | 86,108-123,147    
   ErrorPanel.tsx   |     100 |    66.66 |     100 |     100 | 23                
-  ...sionInput.tsx |      95 |       95 |     100 |     100 | 40                
+  ...sionInput.tsx |      96 |    82.14 |     100 |     100 | 32-33,55          
   Icons.tsx        |     100 |      100 |     100 |     100 |                   
   KeyButton.tsx    |     100 |      100 |     100 |     100 |                   
   Keypad.tsx       |     100 |      100 |     100 |     100 |                   

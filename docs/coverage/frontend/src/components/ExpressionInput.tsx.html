@@ -35,30 +35,30 @@
         <div class='clearfix'>
             
             <div class='fl pad1y space-right2'>
-                <span class="strong">95% </span>
+                <span class="strong">96% </span>
                 <span class="quiet">Statements</span>
-                <span class='fraction'>19/20</span>
+                <span class='fraction'>24/25</span>
             </div>
         
             
             <div class='fl pad1y space-right2'>
-                <span class="strong">95% </span>
+                <span class="strong">82.14% </span>
                 <span class="quiet">Branches</span>
-                <span class='fraction'>19/20</span>
+                <span class='fraction'>23/28</span>
             </div>
         
             
             <div class='fl pad1y space-right2'>
                 <span class="strong">100% </span>
                 <span class="quiet">Functions</span>
-                <span class='fraction'>4/4</span>
+                <span class='fraction'>5/5</span>
             </div>
         
             
             <div class='fl pad1y space-right2'>
                 <span class="strong">100% </span>
                 <span class="quiet">Lines</span>
-                <span class='fraction'>17/17</span>
+                <span class='fraction'>22/22</span>
             </div>
         
             
@@ -162,7 +162,23 @@
 <a name='L84'></a><a href='#L84'>84</a>
 <a name='L85'></a><a href='#L85'>85</a>
 <a name='L86'></a><a href='#L86'>86</a>
-<a name='L87'></a><a href='#L87'>87</a></td><td class="line-coverage quiet"><span class="cline-any cline-yes">1x</span>
+<a name='L87'></a><a href='#L87'>87</a>
+<a name='L88'></a><a href='#L88'>88</a>
+<a name='L89'></a><a href='#L89'>89</a>
+<a name='L90'></a><a href='#L90'>90</a>
+<a name='L91'></a><a href='#L91'>91</a>
+<a name='L92'></a><a href='#L92'>92</a>
+<a name='L93'></a><a href='#L93'>93</a>
+<a name='L94'></a><a href='#L94'>94</a>
+<a name='L95'></a><a href='#L95'>95</a>
+<a name='L96'></a><a href='#L96'>96</a>
+<a name='L97'></a><a href='#L97'>97</a>
+<a name='L98'></a><a href='#L98'>98</a>
+<a name='L99'></a><a href='#L99'>99</a>
+<a name='L100'></a><a href='#L100'>100</a>
+<a name='L101'></a><a href='#L101'>101</a>
+<a name='L102'></a><a href='#L102'>102</a>
+<a name='L103'></a><a href='#L103'>103</a></td><td class="line-coverage quiet"><span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -182,6 +198,21 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-yes">282x</span>
+<span class="cline-any cline-yes">282x</span>
+<span class="cline-any cline-yes">282x</span>
+<span class="cline-any cline-yes">282x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -200,6 +231,7 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-yes">491x</span>
+<span class="cline-any cline-yes">282x</span>
 <span class="cline-any cline-yes">282x</span>
 <span class="cline-any cline-yes">282x</span>
 <span class="cline-any cline-yes">282x</span>
@@ -266,8 +298,23 @@ export interface ExpressionInputProps {
   errorAlertId?: string | undefined
 }
 &nbsp;
-const MIN_HEIGHT = 44
-const MAX_HEIGHT = 100
+const FALLBACK_MIN_HEIGHT = 44
+const FALLBACK_MAX_HEIGHT = 100
+&nbsp;
+/**
+ * The auto-grow bounds follow the responsive size tiers via CSS custom
+ * properties (44–56px minimum, 100–130px maximum). When CSS is not loaded
+ * (jsdom tests), fall back to the mobile values.
+ */
+function heightBounds(input: HTMLTextAreaElement): { min: number; max: number } {
+  const styles = getComputedStyle(input)
+  const min = Number.parseFloat(styles.getPropertyValue('--expr-min-height'))
+  const max = Number.parseFloat(styles.getPropertyValue('--expr-max-height'))
+  return {
+    min: Number.isFinite(min) &amp;&amp; <span class="branch-1 cbranch-no" title="branch not covered" >min &gt; 0 </span>? <span class="branch-0 cbranch-no" title="branch not covered" >min </span>: FALLBACK_MIN_HEIGHT,
+    max: Number.isFinite(max) &amp;&amp; <span class="branch-1 cbranch-no" title="branch not covered" >max &gt; 0 </span>? <span class="branch-0 cbranch-no" title="branch not covered" >max </span>: FALLBACK_MAX_HEIGHT,
+  }
+}
 &nbsp;
 /**
  * Right-aligned expression display that is also the editable field. Typing is
@@ -289,7 +336,8 @@ export function ExpressionInput({
     const input = inputRef.current
     <span class="missing-if-branch" title="if path not taken" >I</span>if (!input) <span class="cstat-no" title="statement not covered" >return</span>
     input.style.height = 'auto'
-    const nextHeight = Math.min(Math.max(input.scrollHeight, MIN_HEIGHT), MAX_HEIGHT)
+    const { min, max } = heightBounds(input)
+    const nextHeight = Math.min(Math.max(input.scrollHeight, min), max)
     input.style.height = `${nextHeight}px`
   }, [value, inputRef])
 &nbsp;
@@ -341,7 +389,7 @@ export function ExpressionInput({
             <div class='footer quiet pad2 space-top1 center small'>
                 Code coverage generated by
                 <a href="https://vitest.dev/" target="_blank" rel="noopener noreferrer">Vitest</a>
-                at 2026-12-25T09:16:08.512Z
+                at 2026-12-25T09:22:06.695Z
             </div>
         <script src="../../prettify.js"></script>
         <script src="../../sorter.js"></script>
