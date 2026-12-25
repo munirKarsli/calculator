@@ -48,6 +48,11 @@
 // Evaluate never returns NaN, ±Inf, or negative zero. Non-finite outcomes are
 // reported as numeric_overflow or domain_error, and -0 is normalized to +0.
 //
+// Evaluate returns the raw finite float64 (exact IEEE 754 arithmetic). The HTTP
+// API rounds successful results to 15 significant digits with NormalizeResult
+// before caching and responding, hiding binary floating-point noise such as
+// 0.1+0.2 → 0.30000000000000004 (returned as 0.3).
+//
 // # Errors
 //
 // Malformed input and arithmetic failures are reported as *Error values with a

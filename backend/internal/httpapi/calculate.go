@@ -40,7 +40,9 @@ type calculateRequest struct {
 
 // calculateResponse echoes the submitted expression and returns its result.
 // Cached reports whether the result was served from the in-memory result cache
-// instead of being evaluated for this request; it is always present.
+// instead of being evaluated for this request; it is always present. Result is
+// normalized to 15 significant digits (see calculator.NormalizeResult) so the
+// JSON number is free of float64 binary noise.
 type calculateResponse struct {
 	Expression string  `json:"expression"`
 	Result     float64 `json:"result"`
@@ -66,8 +68,9 @@ type calculateResponse struct {
 //  4. (*Compiled).Evaluate evaluates a miss; mathematical errors
 //     (division_by_zero, domain_error, numeric_overflow) map to 400 and are
 //     never cached.
-//  5. Only a successful result is stored with cache.Set and returned with
-//     cached:false.
+//  5. A successful result is normalized to 15 significant digits with
+//     calculator.NormalizeResult (removing float64 binary noise), then stored
+//     with cache.Set and returned with cached:false.
 //
 // There is no single-flight coordination: concurrent cold requests for the same
 // expression may all miss, evaluate, and report cached:false; only completed
@@ -125,6 +128,12 @@ func handleCalculate(logger *slog.Logger, cache *resultcache.Cache) http.Handler
 			writeCalculatorError(w, logger, err, "evaluation")
 			return
 		}
+
+		// Round away binary floating-point noise (0.1 + 0.2 →
+		// 0.30000000000000004, (3*3%)+(4*5%) → 0.29000000000000004) so the
+		// result JSON is user friendly. The cache stores the normalized value,
+		// so hits and misses return identical numbers.
+		result = calculator.NormalizeResult(result)
 
 		cache.Set(expression, result)
 		httpjson.Write(w, http.StatusOK, calculateResponse{

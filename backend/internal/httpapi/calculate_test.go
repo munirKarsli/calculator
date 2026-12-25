@@ -227,7 +227,8 @@ func TestCalculateExpressions(t *testing.T) {
 		{"leading decimal point", ".5 + .5", 1},
 		{"trailing decimal point", "5.", 5},
 		{"pi-like decimal", "3.14", 3.14},
-		{"float representation", "0.1 + 0.2", 0.30000000000000004},
+		{"decimal cleanup", "0.1 + 0.2", 0.3},
+		{"percent decimal cleanup", "(3*3%)+(4*5%)", 0.29},
 		{"spaces around everything", "  ( 5 + 3 ) * ( 10 - 2 ) / 4  ", 16},
 		{"tabs and newlines", "\t2 +\n3 *\t4", 14},
 		{"zero to zero power", "0 ^ 0", 1},
@@ -257,6 +258,53 @@ func TestCalculateExpressions(t *testing.T) {
 				t.Errorf("result = %v, want %v (expression %q)", got.Result, tt.want, tt.expression)
 			}
 		})
+	}
+}
+
+func TestCalculateNormalizesDecimalResults(t *testing.T) {
+	env := newTestEnv(t, 1000, time.Minute)
+
+	tests := []struct {
+		expression string
+		wantResult string // exact JSON fragment: `"result":<number>`
+	}{
+		{"(3*3%)+(4*5%)", `"result":0.29`},
+		{"0.1 + 0.2", `"result":0.3`},
+		{"3 * 0.1", `"result":0.3`},
+		{"0.1 * 0.1", `"result":0.01`},
+		{"1 / 3", `"result":0.333333333333333`},
+		{"sqrt(2)", `"result":1.4142135623731`},
+		{"0.0000000000001", `"result":1e-13`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.expression, func(t *testing.T) {
+			rec := postCalculate(env, calculateBody(t, tt.expression), nil)
+			got := decodeCalculateSuccess(t, rec)
+			if got.Cached {
+				t.Errorf("cached = true, want false on first evaluation")
+			}
+			if !strings.Contains(rec.Body.String(), tt.wantResult) {
+				t.Errorf("body = %s, want substring %s", rec.Body.String(), tt.wantResult)
+			}
+		})
+	}
+
+	// A cache hit returns the same normalized number, not the raw float. Use a
+	// fresh environment so the expression has not already been cached above.
+	cacheEnv := newTestEnv(t, 1000, time.Minute)
+	expression := "(3*3%)+(4*5%)"
+	first := postCalculate(cacheEnv, calculateBody(t, expression), nil)
+	if got := decodeCalculateSuccess(t, first); got.Cached {
+		t.Fatalf("first request cached = true, want false")
+	}
+	second := postCalculate(cacheEnv, calculateBody(t, expression), nil)
+	got := decodeCalculateSuccess(t, second)
+	if !got.Cached {
+		t.Fatalf("second request cached = false, want true")
+	}
+	if !strings.Contains(second.Body.String(), `"result":0.29`) {
+		t.Errorf("cached body = %s, want substring %q", second.Body.String(), `"result":0.29`)
 	}
 }
 
