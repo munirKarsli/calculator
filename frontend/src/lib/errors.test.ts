@@ -4,11 +4,7 @@ import {
   describeApiKeyVerificationError,
   describeCalculationError,
   describeEmptyApiKey,
-  describeEmptyExpression,
-  describeLiveValidationIssue,
-  describeValidationIssue,
 } from './errors'
-import { validateExpressionSyntax } from './expressionValidator'
 import { ApiError } from '../services/calculatorApi'
 import type { ApiErrorInit } from '../services/calculatorApi'
 
@@ -18,18 +14,6 @@ function apiError(init: ApiErrorInit): ApiError {
 
 beforeEach(() => {
   vi.stubEnv('VITE_API_BASE_URL', 'https://calc.example.test/')
-})
-
-describe('describeEmptyExpression', () => {
-  it('returns a client-side validation nudge with no API code or status', () => {
-    const info = describeEmptyExpression()
-
-    expect(info).toMatchObject({ tone: 'info', title: 'Enter an expression', inputInvalid: true })
-    expect(info.message).toMatch(/\(5 \+ 3\) \* 2/)
-    expect(info.hint).toMatch(/keypad/i)
-    expect(info.code).toBeUndefined()
-    expect(info.status).toBeUndefined()
-  })
 })
 
 describe('describeCalculationError', () => {
@@ -398,10 +382,7 @@ describe('describeCalculationError', () => {
   })
 
   it('flags only expression-related failures as invalidating the input', () => {
-    expect(describeEmptyExpression().inputInvalid).toBe(true)
-
     const expressionErrors = [
-      apiError({ status: 400, code: 'invalid_expression', message: 'Unexpected token' }),
       apiError({ status: 400, code: 'division_by_zero', message: 'Division by zero at position 3' }),
       apiError({ status: 400, code: 'domain_error', message: 'Square root of a negative number at position 1' }),
       apiError({ status: 400, code: 'numeric_overflow', message: 'Numeric overflow at position 4' }),
@@ -428,166 +409,8 @@ describe('describeCalculationError', () => {
     for (const error of serviceErrors) {
       const info = describeCalculationError(error)
       expect(info.inputInvalid).toBe(false)
-      expect(info.position).toBeUndefined()
-      expect(info.selection).toBeUndefined()
     }
     expect(describeCalculationError(new Error('boom')).inputInvalid).toBe(false)
-  })
-})
-
-describe('describeValidationIssue', () => {
-  it('maps an empty expression to the friendly prompt with a collapsed caret at the end', () => {
-    const issue = validateExpressionSyntax('   ')
-    expect(issue).not.toBeNull()
-    if (!issue) return
-
-    const info = describeValidationIssue(issue, '   ')
-
-    expect(info).toMatchObject({
-      tone: 'info',
-      title: 'Enter an expression',
-      inputInvalid: true,
-      position: 0,
-      selection: { start: 3, end: 3 },
-    })
-    expect(info.code).toBeUndefined()
-    expect(info.status).toBeUndefined()
-  })
-
-  it('maps a syntax error to Invalid expression with the Go message, position, and selection', () => {
-    const issue = validateExpressionSyntax('(1 + 2))')
-    expect(issue).not.toBeNull()
-    if (!issue) return
-
-    const info = describeValidationIssue(issue, '(1 + 2))')
-
-    expect(info).toMatchObject({
-      tone: 'danger',
-      title: 'Invalid expression',
-      message: "Unexpected token ')' at position 8",
-      inputInvalid: true,
-      position: 8,
-      selection: { start: 7, end: 8 },
-    })
-    expect(info.hint).toMatch(/parentheses, operators, and function calls/i)
-    expect(info.code).toBeUndefined()
-    expect(info.status).toBeUndefined()
-  })
-
-  it('maps a literal overflow to Number too large without HTTP/code context', () => {
-    const expression = `${'9'.repeat(309)}`
-    const issue = validateExpressionSyntax(expression)
-    expect(issue).not.toBeNull()
-    if (!issue) return
-
-    const info = describeValidationIssue(issue, expression)
-
-    expect(info).toMatchObject({
-      tone: 'danger',
-      title: 'Number too large',
-      message: 'Number is out of range for float64 at position 1',
-      inputInvalid: true,
-      position: 1,
-      selection: { start: 0, end: 1 },
-    })
-    expect(info.hint).toMatch(/64-bit float/i)
-    expect(info.code).toBeUndefined()
-    expect(info.status).toBeUndefined()
-  })
-
-  it('maps the rune position of an astral-prefixed expression to the right UTF-16 selection', () => {
-    const expression = '𝕏 + @'
-    expect(expression.length).toBe(6)
-    const issue = validateExpressionSyntax(expression)
-    expect(issue).not.toBeNull()
-    if (!issue) return
-
-    const info = describeValidationIssue(issue, expression)
-
-    expect(info.position).toBe(5)
-    expect(info.selection).toEqual({ start: 5, end: 6 })
-    expect(expression.slice(5, 6)).toBe('@')
-  })
-
-  it('selects an astral rune with both UTF-16 units', () => {
-    const expression = '😀 + 1'
-    const issue = validateExpressionSyntax(expression)
-    expect(issue).not.toBeNull()
-    if (!issue) return
-
-    const info = describeValidationIssue(issue, expression)
-
-    expect(info.position).toBe(1)
-    expect(info.selection).toEqual({ start: 0, end: 2 })
-  })
-
-  it('collapses the caret at the end for an unexpected-EOF issue', () => {
-    const expression = '1 + ('
-    const issue = validateExpressionSyntax(expression)
-    expect(issue).not.toBeNull()
-    if (!issue) return
-
-    const info = describeValidationIssue(issue, expression)
-
-    expect(info.position).toBe(6)
-    expect(info.message).toBe('Unexpected end of expression at position 6')
-    expect(info.selection).toEqual({ start: 5, end: 5 })
-  })
-})
-
-describe('describeLiveValidationIssue', () => {
-  it('keeps the live error copy/position but drops the selection so typing never moves the caret', () => {
-    const expression = '2 + * 3'
-    const issue = validateExpressionSyntax(expression)
-    expect(issue).not.toBeNull()
-    if (!issue) return
-
-    const submitted = describeValidationIssue(issue, expression)
-    const live = describeLiveValidationIssue(issue, expression)
-
-    expect(submitted.selection).toEqual({ start: 4, end: 5 })
-    expect(live).not.toHaveProperty('selection')
-    expect(live).toMatchObject({
-      tone: submitted.tone,
-      title: 'Invalid expression',
-      message: "Unexpected token '*' at position 5",
-      hint: submitted.hint,
-      inputInvalid: true,
-      position: 5,
-    })
-    expect(live.code).toBeUndefined()
-    expect(live.status).toBeUndefined()
-  })
-
-  it('keeps the friendly empty prompt without a selection and does not mutate the submit error', () => {
-    const expression = '   '
-    const issue = validateExpressionSyntax(expression)
-    expect(issue).not.toBeNull()
-    if (!issue) return
-
-    const submitted = describeValidationIssue(issue, expression)
-    const live = describeLiveValidationIssue(issue, expression)
-
-    expect(live).toMatchObject({
-      tone: 'info',
-      title: 'Enter an expression',
-      inputInvalid: true,
-      position: 0,
-    })
-    expect(live).not.toHaveProperty('selection')
-    expect(submitted.selection).toEqual({ start: 3, end: 3 })
-  })
-
-  it('maps literal overflow live without selection', () => {
-    const expression = '9'.repeat(309)
-    const issue = validateExpressionSyntax(expression)
-    expect(issue).not.toBeNull()
-    if (!issue) return
-
-    const live = describeLiveValidationIssue(issue, expression)
-    expect(live).toMatchObject({ title: 'Number too large', inputInvalid: true, position: 1 })
-    expect(live.message).toMatch(/out of range for float64/i)
-    expect(live).not.toHaveProperty('selection')
   })
 })
 

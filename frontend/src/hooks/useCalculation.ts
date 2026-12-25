@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { describeCalculationError, describeLiveValidationIssue, describeValidationIssue } from '../lib/errors'
+import { describeCalculationError } from '../lib/errors'
 import type { CalculationErrorInfo } from '../lib/errors'
 import { validateExpressionSyntax } from '../lib/expressionValidator'
 import { ApiError, calculateExpression } from '../services/calculatorApi'
@@ -27,17 +27,18 @@ export interface UseCalculationOptions {
 export interface UseCalculationResult extends CalculationState {
   isCalculating: boolean
   /**
-   * True while a local, expression-caused error is displayed (syntax/literal
-   * overflow error or the empty-expression prompt). Calculate is disabled in
-   * this state; backend/auth/rate-limit errors do not set it, so retrying a
-   * syntactically valid expression remains possible.
+   * True when the expression is empty/whitespace or fails local syntax
+   * validation. Calculate is disabled in this state, but no error message is
+   * shown: local validation is silent and only blocks the `=` key. Backend/
+   * auth/rate-limit errors do not set it, so retrying a syntactically valid
+   * expression remains possible.
    */
   isLocallyInvalid: boolean
   /**
    * Re-validates the expression immediately after every edit (typing, keypad
-   * insertion/backspace, Clear). Invalid non-empty input shows a local error
-   * without moving the caret; a valid or empty expression clears stale state
-   * and aborts any in-flight request. Never sends a request.
+   * insertion/backspace, Clear) and only updates whether Calculate is blocked;
+   * it never renders an error or moves the caret. Any edit clears stale
+   * results/errors and aborts an in-flight request. Never sends a request.
    */
   validateExpression: (expression: string) => void
   calculate: (expression: string) => void
@@ -50,19 +51,22 @@ const IDLE_STATE: CalculationState = { status: 'idle', result: null, error: null
  * Owns the calculation lifecycle: idle → loading → success | error.
  *
  * `calculate` aborts any in-flight request and bumps a run id, so overlapping
- * submits and unmounts can never write a stale result. Syntax validation runs
- * in the browser first:
+ * submits and unmounts can never write a stale result. Local validation runs
+ * in the browser first, but is deliberately silent:
  *
- *   - After every edit, `validateExpression` checks the expression immediately:
- *     invalid non-empty input shows a local error (Go-compatible
- *     message/position, no caret-moving selection) and disables Calculate;
- *     valid/empty input clears stale state. No network request is made.
- *   - On submit, `calculate` re-validates: invalid or empty input becomes a
- *     local error with a UTF-16 selection range (so Enter/Calculate focuses and
- *     highlights the offending rune) and never touches the network.
+ *   - After every edit, `validateExpression` checks the expression immediately
+ *     and only sets whether Calculate is blocked. Empty/whitespace and
+ *     syntactically invalid input disable `=` without showing any error
+ *     message, aria-invalid, or selection; any edit clears stale state and
+ *     aborts an in-flight request. No network request is made.
+ *   - On submit, `calculate` re-validates. An empty/invalid expression simply
+ *     leaves `=` blocked and never touches the network or shows a warning.
  *
  * Semantically invalid but syntactically valid expressions still go to the
- * backend, which owns all math and its errors.
+ * backend, which owns all math and its visible errors (division by zero,
+ * domain, overflow, rate limit, network, auth). A backend `invalid_expression`
+ * response is suppressed as a silent block so the UI never shows an
+ * "Invalid expression" warning box.
  *
  * A 401 from the backend is surfaced through `onUnauthorized` instead of the
  * result area, so the dialog owns the "API key rejected" message. Changing the
@@ -71,6 +75,9 @@ const IDLE_STATE: CalculationState = { status: 'idle', result: null, error: null
  */
 export function useCalculation({ apiKey, onUnauthorized }: UseCalculationOptions): UseCalculationResult {
   const [state, setState] = useState<CalculationState>(IDLE_STATE)
+  // The initial expression is empty, so Calculate starts blocked. Validation
+  // effects update this immediately on mount and after every edit.
+  const [isLocallyInvalid, setIsLocallyInvalid] = useState(true)
   const runIdRef = useRef(0)
   const controllerRef = useRef<AbortController | null>(null)
 
@@ -79,33 +86,20 @@ export function useCalculation({ apiKey, onUnauthorized }: UseCalculationOptions
     controllerRef.current?.abort()
     controllerRef.current = null
     setState(IDLE_STATE)
+    setIsLocallyInvalid(false)
   }, [])
 
   const validateExpression = useCallback((expression: string) => {
-    // Any edit supersedes an in-flight request and stale result/error. An
-    // empty field returns to idle; whitespace-only input is validated (and
-    // shows the friendly "Enter an expression" prompt) once the user has typed
-    // something. Live errors deliberately carry no selection range so typing
-    // never fights the caret; Enter/Calculate re-validates with a selection.
+    // Any edit supersedes an in-flight request and stale result/error. Empty,
+    // whitespace-only, and syntactically invalid input all leave Calculate
+    // blocked; nothing is shown to the user and the caret is never moved.
     runIdRef.current += 1
     controllerRef.current?.abort()
     controllerRef.current = null
 
-    if (expression === '') {
-      setState(IDLE_STATE)
-      return
-    }
-
-    const validationIssue = validateExpressionSyntax(expression)
-    if (validationIssue) {
-      setState({
-        status: 'error',
-        result: null,
-        error: describeLiveValidationIssue(validationIssue, expression),
-      })
-      return
-    }
+    const blocked = expression.trim() === '' || validateExpressionSyntax(expression) !== null
     setState(IDLE_STATE)
+    setIsLocallyInvalid(blocked)
   }, [])
 
   const calculate = useCallback(
@@ -115,18 +109,16 @@ export function useCalculation({ apiKey, onUnauthorized }: UseCalculationOptions
       controllerRef.current?.abort()
       controllerRef.current = null
 
-      // Tokenize/validate the whole expression before any network call. Empty
-      // input maps to the friendly prompt; syntax and literal overflow produce
-      // local error cards with no HTTP status/code chips.
-      const validationIssue = validateExpressionSyntax(expression)
-      if (validationIssue) {
-        setState({
-          status: 'error',
-          result: null,
-          error: describeValidationIssue(validationIssue, expression),
-        })
+      // Tokenize/validate locally before any network call. Empty/whitespace
+      // and invalid input only keep Calculate blocked: no alert, no error
+      // copy, no selection, and no request.
+      const blocked = expression.trim() === '' || validateExpressionSyntax(expression) !== null
+      if (blocked) {
+        setState(IDLE_STATE)
+        setIsLocallyInvalid(true)
         return
       }
+      setIsLocallyInvalid(false)
 
       const controller = new AbortController()
       controllerRef.current = controller
@@ -149,6 +141,15 @@ export function useCalculation({ apiKey, onUnauthorized }: UseCalculationOptions
             onUnauthorized?.()
             return
           }
+          if (error instanceof ApiError && error.code === 'invalid_expression') {
+            // Local validation mirrors the Go grammar, so this should be
+            // unreachable; if the backend still rejects syntax, stay silent and
+            // just block Calculate instead of showing an "Invalid expression"
+            // warning box.
+            setState(IDLE_STATE)
+            setIsLocallyInvalid(true)
+            return
+          }
           setState({ status: 'error', result: null, error: describeCalculationError(error) })
         })
     },
@@ -169,13 +170,6 @@ export function useCalculation({ apiKey, onUnauthorized }: UseCalculationOptions
       controllerRef.current?.abort()
     }
   }, [])
-
-  const isLocallyInvalid =
-    state.status === 'error' &&
-    state.error !== null &&
-    state.error.inputInvalid &&
-    state.error.code === undefined &&
-    state.error.status === undefined
 
   return {
     ...state,

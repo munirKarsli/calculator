@@ -1,11 +1,11 @@
-ok  	github.com/munirkarsli/calculator/backend/cmd/server	0.379s	coverage: 84.6% of statements
-ok  	github.com/munirkarsli/calculator/backend/internal/auth	0.838s	coverage: 100.0% of statements
-ok  	github.com/munirkarsli/calculator/backend/internal/calculator	1.355s	coverage: 98.8% of statements
-ok  	github.com/munirkarsli/calculator/backend/internal/config	0.669s	coverage: 100.0% of statements
-ok  	github.com/munirkarsli/calculator/backend/internal/httpapi	1.058s	coverage: 100.0% of statements
-ok  	github.com/munirkarsli/calculator/backend/internal/httpjson	1.169s	coverage: 100.0% of statements
-ok  	github.com/munirkarsli/calculator/backend/internal/ratelimit	0.511s	coverage: 100.0% of statements
-ok  	github.com/munirkarsli/calculator/backend/internal/resultcache	1.496s	coverage: 100.0% of statements
+ok  	github.com/munirkarsli/calculator/backend/cmd/server	1.429s	coverage: 84.6% of statements
+ok  	github.com/munirkarsli/calculator/backend/internal/auth	0.554s	coverage: 100.0% of statements
+ok  	github.com/munirkarsli/calculator/backend/internal/calculator	0.209s	coverage: 98.8% of statements
+ok  	github.com/munirkarsli/calculator/backend/internal/config	0.391s	coverage: 100.0% of statements
+ok  	github.com/munirkarsli/calculator/backend/internal/httpapi	1.270s	coverage: 100.0% of statements
+ok  	github.com/munirkarsli/calculator/backend/internal/httpjson	1.047s	coverage: 100.0% of statements
+ok  	github.com/munirkarsli/calculator/backend/internal/ratelimit	0.883s	coverage: 100.0% of statements
+ok  	github.com/munirkarsli/calculator/backend/internal/resultcache	0.712s	coverage: 100.0% of statements
 github.com/munirkarsli/calculator/backend/cmd/server/main.go:15:			main				0.0%
 github.com/munirkarsli/calculator/backend/cmd/server/main.go:25:			run				91.7%
 github.com/munirkarsli/calculator/backend/cmd/server/server.go:27:			newServer			100.0%

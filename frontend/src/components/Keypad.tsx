@@ -134,7 +134,7 @@ export function Keypad({
         ariaLabel="Calculate"
         title={
           isExpressionInvalid
-            ? 'Fix the expression to calculate'
+            ? 'Enter a complete expression'
             : isCalculating
               ? 'Calculating…'
               : 'Calculate (Enter)'

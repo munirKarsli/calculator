@@ -3,17 +3,16 @@
  *
  * Calculation errors from the backend (HTTP 400) carry the engine's message,
  * including a 1-based position where relevant; those messages are shown
- * verbatim. Frontend syntax-validation issues use the same Go messages and
- * positions, without HTTP/code chips. Transport/configuration failures get
- * friendly titles, messages, and a concrete next step instead.
+ * verbatim. Local syntax validation is intentionally silent (it only disables
+ * Calculate), so this module maps API/transport/configuration failures and API
+ * key dialog copy only. Transport failures get friendly titles, messages, and
+ * a concrete next step instead.
  *
  * The API key is entered in the app and verified via GET /api/v1/ping; copy
  * therefore points at CALCULATOR_API_KEY in backend/.env and the "Update API
  * key" dialog rather than at any Vite environment variable.
  */
 import { ApiError, getApiBaseUrl } from '../services/calculatorApi'
-import { getIssueSelection } from './expressionValidator'
-import type { ExpressionSelection, ExpressionValidationIssue } from './expressionValidator'
 
 export type CalculationErrorTone = 'danger' | 'warning' | 'info'
 
@@ -25,23 +24,12 @@ export interface CalculationErrorInfo {
   code?: string
   status?: number
   /**
-   * True only when the failure is caused by the expression the user typed
-   * (empty input, syntax, domain, overflow, too long). The UI uses this to set
-   * `aria-invalid` on the expression field; auth, rate-limit, network and
-   * server failures leave the field valid while still linking the alert as the
-   * field's description.
+   * True when the failure is caused by the expression itself (domain, overflow,
+   * too long, inexact result). The UI uses this to set `aria-invalid` on the
+   * expression field; auth, rate-limit, network and server failures leave the
+   * field valid while still linking the alert as the field's description.
    */
   inputInvalid: boolean
-  /**
-   * 1-based Unicode rune position for a local syntax-validation issue (0 for
-   * an empty expression). Backend/transport errors leave this unset.
-   */
-  position?: number
-  /**
-   * UTF-16 selection range used to focus and highlight the offending rune for
-   * local validation issues. Never set for auth, network or backend errors.
-   */
-  selection?: ExpressionSelection
 }
 
 interface ConstraintMessage {
@@ -56,14 +44,6 @@ interface ConstraintMessage {
  * such as `constructor`, `toString`, or `__proto__`.
  */
 const CONSTRAINT_ERRORS = new Map<string, ConstraintMessage>([
-  [
-    'invalid_expression',
-    {
-      title: 'Invalid expression',
-      hint: 'Check the syntax at the reported position. Parentheses, operators, and function calls must be complete.',
-      inputInvalid: true,
-    },
-  ],
   [
     'division_by_zero',
     {
@@ -121,77 +101,6 @@ const CONSTRAINT_ERRORS = new Map<string, ConstraintMessage>([
     },
   ],
 ])
-
-/** Client-side validation shown when the user submits an empty expression. */
-export function describeEmptyExpression(): CalculationErrorInfo {
-  return {
-    tone: 'info',
-    title: 'Enter an expression',
-    message: 'Type a calculation first, for example (5 + 3) * 2.',
-    hint: 'Type freely or tap the keypad, then press Enter or =.',
-    inputInvalid: true,
-  }
-}
-
-/**
- * Maps a frontend syntax-validation issue to UI copy. Validation runs before
- * any request, so these errors carry no HTTP status or backend error code and
- * the result area shows no code chips. The rune position is mapped to a
- * UTF-16 selection range so the expression field can highlight the offending
- * character (or place the caret at the end for EOF/empty issues).
- */
-export function describeValidationIssue(
-  issue: ExpressionValidationIssue,
-  expression: string,
-): CalculationErrorInfo {
-  const selection = getIssueSelection(expression, issue)
-
-  if (issue.code === 'invalid_expression' && issue.position === 0) {
-    // Go reports empty/whitespace-only input as "Expression is empty" at
-    // position 0; reuse the friendly prompt shown by the expression field.
-    return { ...describeEmptyExpression(), position: issue.position, selection }
-  }
-
-  if (issue.code === 'numeric_overflow') {
-    return {
-      tone: 'danger',
-      title: 'Number too large',
-      message: issue.message,
-      hint: 'Numeric literals must fit in a finite 64-bit float. Use a smaller literal or split the calculation.',
-      inputInvalid: true,
-      position: issue.position,
-      selection,
-    }
-  }
-
-  return {
-    tone: 'danger',
-    title: 'Invalid expression',
-    message: issue.message,
-    hint: 'Check the syntax at the reported position. Parentheses, operators, and function calls must be complete.',
-    inputInvalid: true,
-    position: issue.position,
-    selection,
-  }
-}
-
-/**
- * Live (on-keystroke) syntax error: the same copy, title, position, and
- * `inputInvalid` flag as `describeValidationIssue`, but without the UTF-16
- * `selection` range. Moving/selecting the caret on every keystroke would fight
- * the user while typing; the selection is applied only when they attempt to
- * submit (Enter or the Calculate key), where the error is re-described with its
- * selection range.
- */
-export function describeLiveValidationIssue(
-  issue: ExpressionValidationIssue,
-  expression: string,
-): CalculationErrorInfo {
-  const described = describeValidationIssue(issue, expression)
-  const live = { ...described }
-  delete live.selection
-  return live
-}
 
 /** Local validation shown inside the API key dialog when the field is blank. */
 export function describeEmptyApiKey(): CalculationErrorInfo {

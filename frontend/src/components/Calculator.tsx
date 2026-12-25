@@ -52,9 +52,11 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
   // syntax/overflow errors and backend expression errors); auth, rate-limit,
   // network and server errors describe the field through the alert, but they
   // are not the input's fault.
+  // Local validation (empty/whitespace/syntax/overflow) is silent: it only
+  // blocks the `=` key through `isLocallyInvalid`. `error` and
+  // `expressionInvalid` therefore describe backend/transport errors only.
   const hasError = status === 'error' && error !== null
   const expressionInvalid = status === 'error' && error?.inputInvalid === true
-  const validationSelection = status === 'error' && error ? (error.selection ?? null) : null
 
   // A key change resets transient calculation state inside useCalculation
   // (before this effect runs). Re-apply live validation so an invalid
@@ -72,19 +74,6 @@ export function Calculator({ apiKey, onKeyRejected }: CalculatorProps) {
     pendingCaretRef.current = null
     inputRef.current?.setSelectionRange(caret, caret)
   }, [expression])
-
-  // Submit-time local syntax errors carry a UTF-16 selection range (mapped from
-  // the Go rune position) so the offending rune — or the end of the field for
-  // EOF or empty submits — is highlighted when the user presses Enter/Calculate.
-  // Live typing errors deliberately carry no selection, so the caret is never
-  // moved while typing; backend/auth/rate-limit/network errors also never move it.
-  useLayoutEffect(() => {
-    if (!validationSelection) return
-    const input = inputRef.current
-    if (!input) return
-    input.focus()
-    input.setSelectionRange(validationSelection.start, validationSelection.end)
-  }, [validationSelection])
 
   // Pointer clicks on keys never steal focus from the field, so the caret is
   // still there. Keyboard users tabbing through the keypad keep their place on
